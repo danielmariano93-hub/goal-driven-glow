@@ -33,3 +33,43 @@ describe("Compras do mês × vindo de meses anteriores", () => {
     expect(buildPurchases({ rows: [], lookahead: [], month: "2026-11", windowDays: 29, refMonths: [], windowOf: () => 29, compare: "previous" })).toBeNull();
   });
 });
+
+describe("Contas fixas × dia a dia", () => {
+  const months = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"];
+  const rent = [3800, 3700, 8200, 3845.71, 3318.5, 3808.02];
+  const entries: V2Entry[] = [
+    ...months.flatMap((m, i) => [
+      e(`r${i}`, `${m}-30`, rent[i], "Moradia"),
+      e(`l${i}`, `${m}-05`, 200, "Energia"),
+      e(`s${i}`, `${m}-13`, 12.94, "Seguros"),
+      e(`d${i}`, `${m}-29`, 800, "Dízimo"),
+      e(`f${i}`, `${m}-10`, i < 4 ? 2000 : 1000, "Alimentação"),
+    ]),
+    e("vest", "2026-08-10", 100, "Vestuário"), e("vest2", "2026-09-10", 100, "Vestuário"), e("vest3", "2026-10-10", 100, "Vestuário"), e("vest4", "2026-11-10", 100, "Vestuário"),
+    e("nl", "2026-11-05", 220, "Energia"), e("ns", "2026-11-13", 12.94, "Seguros"),
+    e("nf", "2026-11-12", 400, "Alimentação"), e("nd", "2026-11-28", 900, "Dízimo"),
+  ];
+  const rows = classifyLedger(entries, {}, () => false, "2026-11").rows;
+  const run = (confirmations: Array<{ categoryId: string; month: string; amount: number }> = []) =>
+    buildPurchases({ rows, lookahead: [], month: "2026-11", windowDays: 29, refMonths: months, windowOf: () => 29, compare: "previous", fixedBills: { confirmations, dailyHabitualFrom: "2026-09" } })!;
+
+  it("moradia é sempre fixa, com a média dos 3 últimos meses enquanto não for lançada", () => {
+    const rentBill = run().fixed!.items.find((i) => i.name === "Moradia")!;
+    expect(rentBill).toMatchObject({ status: "pending", basis: "average3", expected: 3657.41, typicalDay: 30 });
+  });
+  it("conta de nome fixo presente em 4 dos 6 meses entra; dízimo e vestuário ficam no dia a dia", () => {
+    const f = run().fixed!;
+    expect(f.items.map((i) => i.name).sort()).toEqual(["Energia", "Moradia", "Seguros"]);
+    expect(f).toMatchObject({ paidCount: 2, pendingCount: 1, paid: 232.94 });
+  });
+  it("o valor confirmado vale enquanto não há lançamento; o lançamento real sempre prevalece", () => {
+    expect(run([{ categoryId: "Moradia", month: "2026-11", amount: 3900 }]).fixed!.items.find((i) => i.name === "Moradia")).toMatchObject({ basis: "confirmed", expected: 3900 });
+    expect(run([{ categoryId: "Energia", month: "2026-11", amount: 999 }]).fixed!.items.find((i) => i.name === "Energia")).toMatchObject({ basis: "paid", expected: 220 });
+  });
+  it("dia a dia exclui as contas fixas e o normal usa só meses com o Ticket", () => {
+    const d = run().daily;
+    expect(d.bought).toBe(1400); // alimentação 400 + vestuário 100 + dízimo 900
+    expect(d.refMonths).toEqual(["2026-09", "2026-10"]);
+    expect(d.curve[28].habitual).toBe(1900); // set e out: 1000 + 100 + 800
+  });
+});

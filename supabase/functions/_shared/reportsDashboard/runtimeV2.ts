@@ -35,10 +35,20 @@ export async function loadReportV2(sb: any, userId: string, today: string, param
     safe<any[]>([], async () => (await sb.from("report_projection_snapshots").select("month,as_of,projected_consumption,projected_end_balance").eq("user_id", userId).order("as_of", { ascending: false }).limit(200)).data ?? []),
     safe<any[]>([], async () => (await sb.from("report_recommendation_actions").select("month,rec_key,kind,title,action,merchant_key,category,baseline_amount,monthly_impact").eq("user_id", userId).limit(200)).data ?? []),
   ]);
-  const [debtsRows, recurringRows] = await Promise.all([
+  const [debtsRows, recurringRows, fixedConfRows, firstBenefitRow] = await Promise.all([
     safe<any[]>([], async () => (await sb.from("debts").select("installment_amount,installments_total,installments_paid,next_installment_due,next_installment_amount,status,kind").eq("user_id", userId).eq("status", "active")).data ?? []),
     safe<any[]>([], async () => (await sb.from("recurring_rules").select("amount,frequency,start_date,end_date,kind,status").eq("user_id", userId).eq("status", "active").eq("kind", "expense")).data ?? []),
+    safe<any[]>([], async () => (await sb.from("fixed_bill_confirmations").select("category_id,month,amount").eq("user_id", userId).eq("month", monthStart)).data ?? []),
+    safe<any>(null, async () => (await sb.from("benefit_entries").select("occurred_on").eq("user_id", userId).order("occurred_on", { ascending: true }).limit(1).maybeSingle()).data),
   ]);
+  // Primeiro mês completo com o Ticket: se o primeiro registro não é do dia 1, conta a partir do mês seguinte.
+  const dailyHabitualFrom = (() => {
+    const d = String(firstBenefitRow?.occurred_on ?? "").slice(0, 10);
+    if (d.length !== 10) return null;
+    if (d.slice(8, 10) === "01") return d.slice(0, 7);
+    const x = new Date(`${d.slice(0, 7)}-15T12:00:00Z`); x.setUTCMonth(x.getUTCMonth() + 1);
+    return x.toISOString().slice(0, 7);
+  })();
   const [ledger, snapshotRow, profileRow, monthlyRow, receivables, installments, patterns, situations, savingsGoalIds, nwRows, debtRows] = await Promise.all([
     loadExecutiveInput(sb, userId, `${params.month}-28`, 24, { includeDebtPayments: true, withLookahead: true }),
     safe<any>(null, async () => (await sb.from("financial_current_snapshots").select("payload,as_of_date").eq("user_id", userId).maybeSingle()).data),
@@ -134,6 +144,10 @@ export async function loadReportV2(sb: any, userId: string, today: string, param
     lookaheadEntries: (ledger.lookahead ?? []) as any,
     debtSplits,
     isStructuralCategory: isStructuralCategoryName,
+    fixedBills: {
+      confirmations: fixedConfRows.map((r) => ({ categoryId: String(r.category_id), month: String(r.month).slice(0, 7), amount: n(r.amount) })),
+      dailyHabitualFrom,
+    },
     profile: profileRow ? {
       asOf: String(profileRow.as_of), closedMonths: n(profileRow.closed_months_analyzed),
       incomeBaseline: profileRow.income_baseline == null ? null : n(profileRow.income_baseline),

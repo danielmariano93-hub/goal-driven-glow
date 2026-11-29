@@ -60,6 +60,8 @@ export interface V2Inputs {
   /** Última previsão gravada de cada mês (para comparar previsto x realizado). */
   projectionHistory?: Array<{ month: string; asOf: string; projectedConsumption: number | null; projectedEnd: number | null }>;
   /** Ações aceitas/dispensadas pelo usuário. */
+  /** Contas fixas: valores confirmados pelo usuário por mês e o primeiro mês completo com o Ticket (base do "normal" do dia a dia). */
+  fixedBills?: { confirmations: Array<{ categoryId: string; month: string; amount: number }>; dailyHabitualFrom: string | null };
   recommendationActions?: Array<{ month: string; recKey: string; kind: string; title: string; action: "accepted" | "dismissed"; merchantKey: string | null; category: string | null; baselineAmount: number | null; monthlyImpact: number | null }>;
 }
 
@@ -138,7 +140,29 @@ export interface PurchasesV2 {
   categories: PurchaseCategoryV2[];
   carriedCategories: CarriedCategoryV2[];
   previousRange: { start: string; end: string } | null;
+  /** Compras do dia a dia: tudo o que foi comprado no mês, menos as contas fixas. O "normal" usa só meses completos com o Ticket. */
+  daily: { bought: number; curve: Array<{ day: number; current: number; habitual: number | null }>; refMonths: string[] };
+  /** Contas fixas do mês (aluguel, luz, internet, seguro...): pago × falta pagar. */
+  fixed: FixedBillsV2 | null;
 }
+
+export interface FixedBillV2 {
+  id: string | null;
+  name: string;
+  status: "paid" | "pending";
+  /** Lançado no mês (até hoje). Quando existe, é sempre o valor que vale. */
+  paid: number;
+  /** Valor esperado: o lançado; senão o que você confirmou; senão a estimativa. */
+  expected: number;
+  basis: "paid" | "confirmed" | "average3" | "median";
+  /** Estimativa pelo histórico (média dos 3 últimos meses para moradia; mediana para as outras). */
+  estimate: number | null;
+  confirmed: number | null;
+  typicalDay: number | null;
+  days: number[];
+  ids: string[];
+}
+export interface FixedBillsV2 { items: FixedBillV2[]; paid: number; expected: number; paidCount: number; pendingCount: number }
 
 export interface CategoryRowV2 {
   id: string | null;
@@ -440,7 +464,67 @@ function monthClasses(rows: Cls[], month: string, upTo: number): ClassTotals {
 
 /** Compras do mês × vindo de meses anteriores (ver `PurchasesV2`). `chartDay` é a data da compra; parcela 2+ de compra
  *  antiga não tem `chartDay` (não é gasto de nenhum dia do período). */
-export function buildPurchases(a: { rows: Cls[]; lookahead: Cls[]; month: string; windowDays: number; refMonths: string[]; windowOf: (m: string) => number; compare: CompareKind }): PurchasesV2 | null {
+/** Categorias com cara de conta fixa (nome normalizado). Moradia é sempre fixa (decisão do usuário, 29/11). */
+const FIXED_BILL_NAME = /^(moradia|aluguel|condominio|energia|luz|agua|agua e esgoto|gas|internet|telefone|celular|seguro|seguros|iptu)$/;
+const FIXED_BILL_FORCED = /^(moradia|aluguel)$/;
+const normName = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+
+/** Quais categorias são contas fixas e quanto se espera de cada uma no mês (puro, exportado para teste).
+ *  Regra: nome de conta (luz, internet, seguro...) presente em pelo menos 4 dos últimos 6 meses (contando o mês).
+ *  Moradia entra sempre. Esperado = lançado no mês; senão o valor confirmado; senão a estimativa. */
+export function buildFixedBills(a: { all: Cls[]; month: string; windowDays: number; confirmations: Array<{ categoryId: string; month: string; amount: number }> }): FixedBillsV2 | null {
+  const keyOf = (r: Cls) => r.categoryId ?? `__${r.category}`;
+  const byKey = new Map<string, { id: string | null; name: string; months: Map<string, Cls[]> }>();
+  for (const r of a.all) {
+    if (!r.chartDay || r.amount === 0) continue;
+    if (!FIXED_BILL_NAME.test(normName(r.category))) continue;
+    const m = monthOf(r.chartDay);
+    const e = byKey.get(keyOf(r)) ?? { id: r.categoryId, name: r.category, months: new Map() };
+    (e.months.get(m) ?? e.months.set(m, []).get(m)!).push(r);
+    byKey.set(keyOf(r), e);
+  }
+  const last6 = Array.from({ length: 6 }, (_, i) => shiftMonth(a.month, -i));
+  const prior = Array.from({ length: 6 }, (_, i) => shiftMonth(a.month, -(i + 1)));
+  const items: FixedBillV2[] = [];
+  for (const e of byKey.values()) {
+    const total = (m: string) => round2((e.months.get(m) ?? []).reduce((t, r) => t + r.amount, 0));
+    const forced = FIXED_BILL_FORCED.test(normName(e.name));
+    const present = last6.filter((m) => total(m) > 0).length;
+    if (!forced && present < 4) continue;
+    const priorTotals = prior.map(total).filter((v) => v > 0);
+    if (!priorTotals.length && !forced) continue;
+    const estimate = priorTotals.length
+      ? round2(forced ? priorTotals.slice(0, 3).reduce((t, v) => t + v, 0) / Math.min(3, priorTotals.length) : median(priorTotals))
+      : null;
+    // Dia em que costuma cair: o dia do maior lançamento de cada mês anterior.
+    const typDays = prior.map((m) => (e.months.get(m) ?? []).filter((r) => r.amount > 0).sort((x, y) => y.amount - x.amount)[0]).filter(Boolean).map((r) => dayOfMonth(r!.chartDay!));
+    const typicalDay = typDays.length ? Math.round(median(typDays)) : null;
+    const cur = (e.months.get(a.month) ?? []).filter((r) => dayOfMonth(r.chartDay!) <= a.windowDays);
+    const paid = round2(cur.reduce((t, r) => t + r.amount, 0));
+    const conf = e.id ? a.confirmations.find((c) => c.categoryId === e.id && c.month === a.month) : undefined;
+    const confirmed = conf ? round2(conf.amount) : null;
+    const status: FixedBillV2["status"] = paid > 0 ? "paid" : "pending";
+    const expected = paid > 0 ? paid : confirmed ?? estimate ?? 0;
+    const basis: FixedBillV2["basis"] = paid > 0 ? "paid" : confirmed != null ? "confirmed" : forced ? "average3" : "median";
+    items.push({
+      id: e.id, name: e.name, status, paid, expected: round2(expected), basis, estimate, confirmed, typicalDay,
+      days: [...new Set(cur.map((r) => dayOfMonth(r.chartDay!)))].sort((x, y) => x - y),
+      ids: cur.map((r) => r.id).filter((x): x is string => Boolean(x)).slice(0, 100),
+    });
+  }
+  if (!items.length) return null;
+  items.sort((x, y) => (x.status === y.status ? y.expected - x.expected : x.status === "pending" ? -1 : 1));
+  const paidItems = items.filter((i) => i.status === "paid");
+  return {
+    items,
+    paid: round2(paidItems.reduce((t, i) => t + i.paid, 0)),
+    expected: round2(items.reduce((t, i) => t + i.expected, 0)),
+    paidCount: paidItems.length,
+    pendingCount: items.length - paidItems.length,
+  };
+}
+
+export function buildPurchases(a: { rows: Cls[]; lookahead: Cls[]; month: string; windowDays: number; refMonths: string[]; windowOf: (m: string) => number; compare: CompareKind; fixedBills?: V2Inputs["fixedBills"] }): PurchasesV2 | null {
   const all = [...a.rows, ...a.lookahead];
   const boughtIn = (m: string, upTo: number) => all.filter((r) => r.chartDay && monthOf(r.chartDay) === m && dayOfMonth(r.chartDay) <= upTo);
   const cur = boughtIn(a.month, a.windowDays);
@@ -451,9 +535,9 @@ export function buildPurchases(a: { rows: Cls[]; lookahead: Cls[]; month: string
   const old = carriedRows.filter((r) => !r.chartDay);
   const prevMonthBuys = carriedRows.filter((r) => r.chartDay);
 
-  const cumulative = (m: string, upTo: number) => {
+  const cumulative = (m: string, upTo: number, keep: (r: Cls) => boolean = () => true) => {
     const per = new Array<number>(32).fill(0);
-    for (const r of boughtIn(m, upTo)) per[dayOfMonth(r.chartDay!)] += r.amount;
+    for (const r of boughtIn(m, upTo)) if (keep(r)) per[dayOfMonth(r.chartDay!)] += r.amount;
     let run = 0; const out: number[] = [];
     for (let d = 1; d <= upTo; d += 1) { run += per[d]; out.push(run); }
     return out;
@@ -461,6 +545,21 @@ export function buildPurchases(a: { rows: Cls[]; lookahead: Cls[]; month: string
   const curCum = cumulative(a.month, a.windowDays);
   const refs = a.refMonths.length >= 2 ? a.refMonths.map((m) => { const own = cumulative(m, a.windowOf(m)); return Array.from({ length: a.windowDays }, (_, i) => own[Math.min(i, own.length - 1)] ?? 0); }) : null;
   const curve = curCum.map((v, i) => ({ day: i + 1, current: round2(v), habitual: refs ? round2(median(refs.map((r) => r[i]))) : null }));
+
+  // Dia a dia = compras menos contas fixas. O "normal" usa só meses completos com o Ticket (antes dele, a comida
+  // saía do bolso e o normal ficaria inflado).
+  const fixed = buildFixedBills({ all, month: a.month, windowDays: a.windowDays, confirmations: a.fixedBills?.confirmations ?? [] });
+  const fixedKeys = new Set((fixed?.items ?? []).map((i) => i.id ?? `__${i.name}`));
+  const isDaily = (r: Cls) => !fixedKeys.has(r.categoryId ?? `__${r.category}`);
+  const from = a.fixedBills?.dailyHabitualFrom ?? null;
+  const dailyRefMonths = a.refMonths.filter((m) => !from || m >= from);
+  const dailyCum = cumulative(a.month, a.windowDays, isDaily);
+  const dailyRefs = dailyRefMonths.length >= 2 ? dailyRefMonths.map((m) => { const own = cumulative(m, a.windowOf(m), isDaily); return Array.from({ length: a.windowDays }, (_, i) => own[Math.min(i, own.length - 1)] ?? 0); }) : null;
+  const daily = {
+    bought: sum(cur.filter(isDaily)),
+    curve: dailyCum.map((v, i) => ({ day: i + 1, current: round2(v), habitual: dailyRefs ? round2(median(dailyRefs.map((r) => r[i]))) : null })),
+    refMonths: dailyRefs ? dailyRefMonths : [],
+  };
 
   const prevMonth = a.compare === "none" ? null : a.compare === "year" ? shiftMonth(a.month, -12) : shiftMonth(a.month, -1);
   const prevUpTo = prevMonth ? Math.min(a.windowDays, daysInMonth(prevMonth)) : 0;
@@ -495,7 +594,7 @@ export function buildPurchases(a: { rows: Cls[]; lookahead: Cls[]; month: string
   return {
     bought, carried: sum(carriedRows), carriedOldInstallments: sum(old), carriedPreviousMonth: sum(prevMonthBuys),
     boughtNextInvoice: sum(cur.filter((r) => r.month !== a.month)),
-    curve, categories, carriedCategories,
+    curve, categories, carriedCategories, daily, fixed,
     previousRange: hasPrev && prevMonth ? { start: `${prevMonth}-01`, end: `${prevMonth}-${String(prevUpTo).padStart(2, "0")}` } : null,
   };
 }
@@ -605,7 +704,7 @@ export function buildReportV2(input: V2Inputs): ReportV2 {
     : {
         consumption, classes: roundClasses(classes), debtPaid, refunds, habitual,
         income: { realized: realizedIncome, recurring: recurringIncome, extraordinary: round2(realizedIncome - recurringIncome), typical: typicalIncome, incomplete, expected: incomplete ? expectedIncome : null },
-        result, reconciliation: { gross, refunds, consumption }, headline: "", causes: [], cashBridge, purchases: buildPurchases({ rows, lookahead: classifyLedger(input.lookaheadEntries ?? [], input.debtSplits, input.isStructuralCategory, month).rows, month, windowDays, refMonths, windowOf, compare: input.compare }), debt: { paid: debtPaid, items: cls.debtItems.filter((d) => monthOf(d.date) === month && dayOfMonth(d.date) <= windowDays), unsplit: round2(cls.debtItems.filter((d) => !d.split && monthOf(d.date) === month && dayOfMonth(d.date) <= windowDays).reduce((a, d) => a + d.amount, 0)) }, balance: { available, asOf: snapshot ? today : null }, bridge, curve, curveProjection: null, windowDays,
+        result, reconciliation: { gross, refunds, consumption }, headline: "", causes: [], cashBridge, purchases: buildPurchases({ rows, lookahead: classifyLedger(input.lookaheadEntries ?? [], input.debtSplits, input.isStructuralCategory, month).rows, month, windowDays, refMonths, windowOf, compare: input.compare, fixedBills: input.fixedBills }), debt: { paid: debtPaid, items: cls.debtItems.filter((d) => monthOf(d.date) === month && dayOfMonth(d.date) <= windowDays), unsplit: round2(cls.debtItems.filter((d) => !d.split && monthOf(d.date) === month && dayOfMonth(d.date) <= windowDays).reduce((a, d) => a + d.amount, 0)) }, balance: { available, asOf: snapshot ? today : null }, bridge, curve, curveProjection: null, windowDays,
       };
 
   // ---- Comportamento ---------------------------------------------------------------------
