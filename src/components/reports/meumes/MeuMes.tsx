@@ -264,16 +264,23 @@ function Complementary({ ed }: { ed: Editorial }) {
 // ---------------------------------------------------------------------------
 
 function SpendTrend({ o, rep }: { o: OverviewV2; rep: ReportV2 }) {
-  const pts = o.curve;
+  // Linha principal = compras feitas no mês (data da compra); o que veio de meses anteriores é uma linha à parte.
+  const pv = o.purchases;
+  const usePv = !!pv && pv.curve.length >= 2;
+  const pts = usePv ? pv!.curve.map((p) => ({ day: p.day, current: p.current, habitual: p.habitual ?? p.current })) : o.curve;
+  const hasHab = usePv ? pv!.curve.some((p) => p.habitual != null) : true;
+  const carried = usePv ? pv!.carried : 0;
   const gid = useId().replace(/:/g, "");
   const [sel, setSel] = useState<number | null>(null);
   const { ref, w: W } = useWidth();
   if (!pts || pts.length < 2) return <p className="text-sm text-[#666274]">A curva aparece a partir do segundo dia com gasto.</p>;
-  const proj = rep.isCurrentMonth ? o.curveProjection : null;
+  // Projeção do consumo, deslocada para a base de compras do mês (o que veio de antes é fixo).
+  const shift = usePv && o.curve && o.curve.length ? pts[pts.length - 1].current - o.curve[o.curve.length - 1].current : 0;
+  const proj = rep.isCurrentMonth && o.curveProjection ? o.curveProjection.map((p) => ({ ...p, value: Math.max(0, p.value + shift), low: Math.max(0, p.low + shift), high: Math.max(0, p.high + shift) })) : null;
   const H = 220; const L = 36; const R = 56; const T = 14; const B = 22;
   const lastDay = proj ? proj[proj.length - 1].day : lastDayOf(rep.month);
   const last = pts[pts.length - 1];
-  const maxRaw = Math.max(...pts.map((p) => Math.max(p.current, p.habitual)), ...(proj ? proj.map((p) => p.high) : [0]), 1);
+  const maxRaw = Math.max(...pts.map((p) => Math.max(p.current, hasHab ? p.habitual : 0)), ...(proj ? proj.map((p) => p.high) : [0]), carried, 1);
   const step = maxRaw > 12000 ? 4000 : maxRaw > 6000 ? 2000 : maxRaw > 3000 ? 1000 : maxRaw > 1200 ? 500 : 250;
   const max = Math.ceil(maxRaw / step) * step;
   const x = (d: number) => L + ((d - 1) / Math.max(1, lastDay - 1)) * (W - L - R);
@@ -290,24 +297,26 @@ function SpendTrend({ o, rep }: { o: OverviewV2; rep: ReportV2 }) {
   return (
     <figure ref={ref} className="print:break-inside-avoid">
       <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-4 text-[#666274]">
-        <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#6D3BFF]" aria-hidden />Realizado</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#8B5CF6]/60" aria-hidden />Habitual (mediana de {o.habitual?.months.length ?? 0} meses)</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#6D3BFF]" aria-hidden />{usePv ? "Comprado no mês" : "Realizado"}</span>
+        {hasHab ? <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#8B5CF6]/60" aria-hidden />Habitual (mediana de {o.habitual?.months.length ?? 0} meses{usePv ? ", mesma base" : ""})</span> : null}
+        {carried > 0 ? <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-[#8A8698]" aria-hidden />De meses anteriores</span> : null}
         {proj ? <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-[#6D3BFF]" aria-hidden />Projeção</span> : null}
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block touch-none select-none" role="img"
-        aria-label={`Consumo acumulado em reais por dia do mês: ${brl0(last.current)} até o dia ${last.day}, contra ${brl0(last.habitual)} no habitual${end ? `; projeção de ${brl0(end.value)} no dia ${end.day}` : ""}.`}
+        aria-label={`${usePv ? "Compras feitas no mês" : "Consumo"}, acumulado em reais por dia: ${brl0(last.current)} até o dia ${last.day}${hasHab ? `, contra ${brl0(last.habitual)} no habitual` : ""}${carried > 0 ? `; mais ${brl0(carried)} de meses anteriores` : ""}${end ? `; projeção de ${brl0(end.value)} no dia ${end.day}` : ""}.`}
         onPointerDown={(e) => pick(e.clientX, (e.currentTarget as SVGSVGElement).getBoundingClientRect())}
         onPointerMove={(e) => { if (e.buttons) pick(e.clientX, (e.currentTarget as SVGSVGElement).getBoundingClientRect()); }}>
         <defs><linearGradient id={`a${gid}`} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={C.primary} stopOpacity={0.14} /><stop offset="100%" stopColor={C.primary} stopOpacity={0} /></linearGradient></defs>
         {ticks.map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke={t === 0 ? C.line : C.neutral} strokeWidth={t === 0 ? 1 : 0.8} /><text x={L - 6} y={y(t) + 3.5} textAnchor="end" fontSize={10} fill={C.muted}>{t >= 1000 ? `${t / 1000}k` : t}</text></g>)}
         {band ? <path d={band} fill={C.primary} fillOpacity={0.07} /> : null}
-        <path d={smoothPath(hab)} fill="none" stroke={C.violet} strokeOpacity={0.6} strokeWidth={2} strokeLinecap="round" />
+        {carried > 0 ? <g data-testid="trend-carried"><line x1={L} x2={W - R} y1={y(carried)} y2={y(carried)} stroke="#8A8698" strokeWidth={1.6} strokeDasharray="4 3" /><text x={W - R} y={y(carried) - 5} textAnchor="end" fontSize={10} fill="#8A8698">de meses anteriores {kfmt(carried).replace("+", "")}</text></g> : null}
+        {hasHab ? <path d={smoothPath(hab)} fill="none" stroke={C.violet} strokeOpacity={0.6} strokeWidth={2} strokeLinecap="round" /> : null}
         <path d={`${smoothPath(real)} L${real[real.length - 1][0].toFixed(1)} ${y(0).toFixed(1)} L${real[0][0].toFixed(1)} ${y(0).toFixed(1)} Z`} fill={`url(#a${gid})`} />
         {projPts ? <path d={smoothPath(projPts)} fill="none" stroke={C.primary} strokeWidth={2} strokeDasharray="4 4" strokeLinecap="round" /> : null}
         <path d={smoothPath(real)} fill="none" stroke={C.primary} strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round" />
         {/* Valores de fim anotados */}
         <text x={x(last.day)} y={y(last.current) - 10} fontSize={10.5} fontWeight={700} fill={C.primary} textAnchor="middle">{kfmt(last.current).replace("+", "")}</text>
-        <text x={x(last.day) + 7} y={y(last.habitual) + 4} fontSize={10.5} fill={C.violet}>{kfmt(last.habitual).replace("+", "")}</text>
+        {hasHab ? <text x={x(last.day) + 7} y={y(last.habitual) + 4} fontSize={10.5} fill={C.violet}>{kfmt(last.habitual).replace("+", "")}</text> : null}
         {end && Math.abs(end.value - last.current) > max * 0.06 ? <text x={x(end.day) + 4} y={y(end.value) + 4} fontSize={10.5} fill={C.primary}>{kfmt(end.value).replace("+", "")}</text> : null}
         <circle cx={x(last.day)} cy={y(last.current)} r={4} fill="white" stroke={C.primary} strokeWidth={2.2} />
         {s ? <><line x1={x(s.day)} x2={x(s.day)} y1={T} y2={H - B} stroke={C.deep} strokeOpacity={0.25} /><circle cx={x(s.day)} cy={y(s.habitual)} r={3} fill={C.violet} /><circle cx={x(s.day)} cy={y(s.current)} r={4} fill={C.primary} stroke="white" strokeWidth={1.5} /></> : null}
@@ -315,7 +324,7 @@ function SpendTrend({ o, rep }: { o: OverviewV2; rep: ReportV2 }) {
       </svg>
       <ChartReadout>
         {s ? <span className="flex flex-wrap items-center justify-between gap-x-3">
-          <span>Dia {s.day}: <b>{brl0(s.current)}</b> acumulado · habitual {brl0(s.habitual)} · diferença <b>{signed0(s.current - s.habitual)}</b></span>
+          <span>Dia {s.day}: <b>{brl0(s.current)}</b> {usePv ? "comprado no mês" : "acumulado"}{hasHab ? <> · habitual {brl0(s.habitual)} · diferença <b>{signed0(s.current - s.habitual)}</b></> : null}{carried > 0 ? <> · mais {brl0(carried)} de meses anteriores</> : null}</span>
           <Link to={`/app/lancamentos?start=${rep.month}-01&end=${rep.month}-${String(s.day).padStart(2, "0")}`} className="inline-flex min-h-[32px] items-center font-semibold text-[#6D3BFF]">Lançamentos de 1 a {s.day} (pela data da compra) ›</Link>
         </span> : <>Toque no gráfico para ver um dia: acumulado, habitual e diferença.</>}
       </ChartReadout>
@@ -328,7 +337,10 @@ const SEG = [C.primary, C.violet, C.lilac, C.line];
 function CategoryMix({ rep }: { rep: ReportV2 }) {
   const b = rep.behavior;
   const o = rep.overview;
+  const [base, setBase] = useState<"compras" | "fatura">("compras");
   if (!b || !o || b.categories.length === 0) return null;
+  const pv = o.purchases;
+  if (pv && base === "compras") return <PurchaseMix rep={rep} onAll={() => setBase("fatura")} />;
   const top = [...b.categories].sort((x, y) => y.total - x.total).slice(0, 3);
   const rest = Math.round((o.consumption - top.reduce((s, c) => s + c.total, 0)) * 100) / 100;
   const rows = [...top.map((c) => ({ key: c.name, label: c.name, value: c.total })), { key: "rest", label: "Demais gastos", value: rest }];
@@ -339,7 +351,8 @@ function CategoryMix({ rep }: { rep: ReportV2 }) {
   return (
     <div>
       <Sub>Para onde foi seu dinheiro</Sub>
-      <p className="text-xs leading-4 text-[#666274]">Toque numa categoria para ver os lançamentos · compra no cartão conta no mês da fatura{compared && b.previousRange ? ` · variação vs. ${ddmm(b.previousRange.start)}–${ddmm(b.previousRange.end)} (mês anterior, mesmos dias)` : ""}</p>
+      {pv ? <BaseToggle base={base} onChange={setBase} /> : null}
+      <p className="text-xs leading-4 text-[#666274]">Tudo que pesa no mês, inclusive parcelas e compras de meses anteriores · toque numa categoria para ver os lançamentos{compared && b.previousRange ? ` · variação vs. ${ddmm(b.previousRange.start)}–${ddmm(b.previousRange.end)} (mês anterior, mesmos dias)` : ""}</p>
       {segmented ? (
         <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-[#EAE4F7]" role="img" aria-label={rows.map((r) => `${r.label} ${Math.round((r.value / o.consumption) * 100)}%`).join(", ")}>
           {rows.map((r, i) => <span key={r.key} style={{ width: `${(r.value / o.consumption) * 100}%`, background: SEG[i] }} className={i > 0 ? "border-l-2 border-card" : ""} />)}
@@ -359,6 +372,73 @@ function CategoryMix({ rep }: { rep: ReportV2 }) {
           );
         })}
       </ul>
+      {uncat ? <p className="mt-1 flex items-start gap-1.5 text-xs leading-4 text-[#B7791F]"><AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />{uncat.text}</p> : null}
+    </div>
+  );
+}
+
+function BaseToggle({ base, onChange }: { base: "compras" | "fatura"; onChange: (b: "compras" | "fatura") => void }) {
+  return (
+    <div role="group" aria-label="Base dos gastos" className="mb-2 mt-1 inline-flex rounded-full bg-[#F1EEF8] p-1 dark:bg-muted">
+      {([["compras", "Compras do mês"], ["fatura", "Tudo da fatura"]] as const).map(([k, l]) => (
+        <button key={k} type="button" aria-pressed={base === k} onClick={() => onChange(k)}
+          className={cn("min-h-8 rounded-full px-3 text-xs font-semibold", base === k ? "bg-card text-foreground shadow-sm" : "text-[#666274]")}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+/** Para onde foi: compras feitas no mês (visão principal) e, à parte, o que veio de meses anteriores. */
+function PurchaseMix({ rep, onAll }: { rep: ReportV2; onAll: () => void }) {
+  const o = rep.overview!;
+  const pv = o.purchases!;
+  const top = pv.categories.slice(0, 3);
+  const rest = Math.round((pv.bought - top.reduce((s, c) => s + c.total, 0)) * 100) / 100;
+  const rows = [...top.map((c) => ({ key: c.name, label: c.name, value: c.total })), { key: "rest", label: "Demais gastos", value: rest }];
+  const segmented = pv.bought > 0 && rows.every((r) => r.value >= 0);
+  const compared = pv.previousRange != null;
+  const uncat = rep.quality.find((q) => q.code === "uncategorized");
+  return (
+    <div data-testid="purchase-mix">
+      <Sub>Para onde foi seu dinheiro</Sub>
+      <BaseToggle base="compras" onChange={(b) => { if (b === "fatura") onAll(); }} />
+      <p className="text-xs leading-4 text-[#666274]">Compras feitas de 1 a {ddmm(rep.isCurrentMonth ? rep.today : `${rep.month}-${String(o.windowDays).padStart(2, "0")}`)} · toque numa categoria para ver os lançamentos{compared && pv.previousRange ? ` · variação vs. compras de ${ddmm(pv.previousRange.start)}–${ddmm(pv.previousRange.end)}` : ""}</p>
+      {segmented ? (
+        <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-[#EAE4F7]" role="img" aria-label={rows.map((r) => `${r.label} ${Math.round((r.value / pv.bought) * 100)}%`).join(", ")}>
+          {rows.map((r, i) => <span key={r.key} style={{ width: `${(r.value / pv.bought) * 100}%`, background: SEG[i] }} className={i > 0 ? "border-l-2 border-card" : ""} />)}
+        </div>
+      ) : null}
+      <ul className="mt-2 divide-y divide-[#EAE4F7]">
+        {rows.map((r, i) => {
+          const cat = top.find((c) => c.name === r.key);
+          return (
+            <li key={r.key} className="flex min-h-[44px] items-center gap-2.5 py-2">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: segmented ? SEG[i] : C.line }} aria-hidden />
+              {cat?.ids?.length ? <Link to={`/app/lancamentos?ids=${cat.ids.join(",")}`} className="min-w-0 flex-1 truncate text-sm leading-5 underline decoration-[#DDD8E9] underline-offset-4">{r.label}</Link> : <span className="min-w-0 flex-1 truncate text-sm leading-5">{r.label}</span>}
+              <span className="w-10 shrink-0 text-right text-xs tabular-nums text-[#666274]">{pv.bought > 0 ? `${Math.round((r.value / pv.bought) * 100)}%` : "—"}</span>
+              <span className="w-[76px] shrink-0 text-right text-sm font-semibold tabular-nums">{r.value < 0 ? "−" : ""}{brl0(Math.abs(r.value))}</span>
+              {compared ? <span className="w-[58px] shrink-0 text-right">{cat?.deltaPct != null ? <Chip ratio={cat.deltaPct} base="o mês anterior" /> : <span className="text-xs text-[#666274]">{cat ? "novo" : ""}</span>}</span> : null}
+            </li>
+          );
+        })}
+      </ul>
+      {pv.carried > 0 ? (
+        <details className="mt-3 rounded-2xl border border-dashed border-[#DDD8E9] px-3.5 py-3" data-testid="purchase-carried">
+          <summary className="cursor-pointer list-none text-[13px] leading-5"><b className="font-semibold">+ {brl0(pv.carried)} de meses anteriores</b> também pesam neste mês: {brl0(pv.carriedOldInstallments)} em parcelas de compras antigas e {brl0(pv.carriedPreviousMonth)} em compras do mês anterior que fecharam nesta fatura. <span className="font-semibold text-[#6D3BFF]">Ver por categoria ›</span></summary>
+          <ul className="mt-2 divide-y divide-[#EAE4F7]">
+            {pv.carriedCategories.map((c) => (
+              <li key={c.name} className="flex min-h-[40px] items-center justify-between gap-2 py-1.5 text-[13px] tabular-nums">
+                <span className="min-w-0">
+                  {c.ids.length ? <Link to={`/app/lancamentos?ids=${c.ids.join(",")}`} className="underline decoration-[#DDD8E9] underline-offset-4">{c.name}</Link> : c.name}
+                  <span className="block text-xs text-[#666274]">{c.count} {c.count === 1 ? "lançamento" : "lançamentos"} · {[c.oldInstallments > 0 ? "parcelas antigas" : null, c.previousMonthPurchases > 0 ? "compra do mês anterior" : null].filter(Boolean).join(" e ")}</span>
+                </span>
+                <b className="shrink-0 font-semibold">{brl0(c.total)}</b>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {pv.boughtNextInvoice > 0 ? <p className="mt-2 text-xs leading-4 text-[#666274]">Inclui {brl0(pv.boughtNextInvoice)} comprados no cartão depois do fechamento, que vão para a próxima fatura.</p> : null}
       {uncat ? <p className="mt-1 flex items-start gap-1.5 text-xs leading-4 text-[#B7791F]"><AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />{uncat.text}</p> : null}
     </div>
   );
@@ -399,15 +479,27 @@ function GastosChapter({ rep, compare, onCompare, month }: { rep: ReportV2; comp
   const h = o.habitual;
   const calendar = rep.isCurrentMonth && h?.deltaPct != null && h.deltaPct <= -0.3;
   const debtWarn = rep.quality.find((q) => q.code === "debt_unsplit");
+  const pv = o.purchases;
+  const pvHab = pv && pv.curve.length ? pv.curve[pv.curve.length - 1].habitual : null;
   return (
     <Chapter id="gastos" title="Seu dinheiro neste mês">
       <div className="lg:grid lg:grid-cols-12 lg:gap-4">
-      <Block label="Consumo do mês" className="lg:col-span-7">
+      <Block label={pv ? "Seus gastos no mês" : "Consumo do mês"} className="lg:col-span-7">
+      {pv ? (
+        <div data-testid="purchases-summary">
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-2xl bg-[#F1EEF8] p-3 dark:bg-muted"><div className="text-xs text-[#666274]">Comprado {rep.isCurrentMonth ? "no mês" : `em ${rep.month.slice(5)}`}</div><Amount v={pv.bought} size="ch" className="text-[#21164F] dark:text-foreground" />{pvHab != null && pvHab > 0 ? <div className="mt-1"><Chip ratio={(pv.bought - pvHab) / pvHab} base="habitual" /></div> : null}</div>
+            <div className="rounded-2xl bg-[#F1EEF8] p-3 dark:bg-muted"><div className="text-xs text-[#666274]">De meses anteriores</div><div className="text-[22px] font-bold tabular-nums leading-tight text-[#6E6A7C] dark:text-muted-foreground">{brl0(pv.carried)}</div><div className="text-[11px] leading-4 text-[#666274]">parcelas e compras anteriores na fatura</div></div>
+          </div>
+          <p className="mt-2 text-xs leading-4 text-[#666274]">Consumo que pesa no mês {rep.isCurrentMonth ? `até ${ddmm(rep.today)}` : ""}: <b className="text-foreground">{brl0(o.consumption)}</b>, líquido de estornos. Só as compras do mês dependem das escolhas deste mês{pvHab != null ? ` · habitual de compras ${brl0(pvHab)} (mediana, mesmos dias)` : ""}.</p>
+        </div>
+      ) : (<>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <Amount v={o.consumption} size="ch" className="text-[#21164F] dark:text-foreground" />
         {h?.deltaPct != null ? <Chip ratio={h.deltaPct} base="habitual" /> : null}
       </div>
       <p className="mt-1 text-xs leading-4 text-[#666274]">Consumo {rep.isCurrentMonth ? `até ${ddmm(rep.today)}` : "do mês"}, líquido de estornos{h ? ` · habitual ${brl0(h.value)} (mediana de ${h.months.length} meses, mesmos dias)` : ""}</p>
+      </>)}
       {debtWarn ? <p className="mt-2 flex items-start gap-1.5 text-xs leading-4 text-[#B7791F]"><AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />{brl0(o.debt.unsplit)} em pagamentos de dívida sem juros informados: o consumo pode estar subestimado.</p> : null}
       <div className="mt-4">
         <SpendTrend o={o} rep={rep} />

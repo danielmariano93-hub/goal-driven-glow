@@ -40,7 +40,7 @@ export async function loadReportV2(sb: any, userId: string, today: string, param
     safe<any[]>([], async () => (await sb.from("recurring_rules").select("amount,frequency,start_date,end_date,kind,status").eq("user_id", userId).eq("status", "active").eq("kind", "expense")).data ?? []),
   ]);
   const [ledger, snapshotRow, profileRow, monthlyRow, receivables, installments, patterns, situations, savingsGoalIds, nwRows, debtRows] = await Promise.all([
-    loadExecutiveInput(sb, userId, `${params.month}-28`, 24, { includeDebtPayments: true }),
+    loadExecutiveInput(sb, userId, `${params.month}-28`, 24, { includeDebtPayments: true, withLookahead: true }),
     safe<any>(null, async () => (await sb.from("financial_current_snapshots").select("payload,as_of_date").eq("user_id", userId).maybeSingle()).data),
     safe<any>(null, async () => (await sb.from("financial_profile_snapshots").select("as_of,closed_months_analyzed,income_baseline,savings_rate_median,sustainable_monthly_saving,recoverable_monthly,net_worth,confidence,flexible_sources").eq("user_id", userId).order("as_of", { ascending: false }).order("created_at", { ascending: false }).limit(1).maybeSingle()).data),
     safe<any>(null, async () => (await sb.from("financial_monthly_facts").select("account_in,account_out,external_transfers_in,external_transfers_out").eq("user_id", userId).eq("competence_month", monthStart).maybeSingle()).data),
@@ -131,6 +131,7 @@ export async function loadReportV2(sb: any, userId: string, today: string, param
   const input: V2Inputs = {
     today, month: params.month, compare: params.compare,
     entries: ledger.entries as any,
+    lookaheadEntries: (ledger.lookahead ?? []) as any,
     debtSplits,
     isStructuralCategory: isStructuralCategoryName,
     profile: profileRow ? {
