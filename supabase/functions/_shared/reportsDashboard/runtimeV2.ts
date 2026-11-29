@@ -35,11 +35,12 @@ export async function loadReportV2(sb: any, userId: string, today: string, param
     safe<any[]>([], async () => (await sb.from("report_projection_snapshots").select("month,as_of,projected_consumption,projected_end_balance").eq("user_id", userId).order("as_of", { ascending: false }).limit(200)).data ?? []),
     safe<any[]>([], async () => (await sb.from("report_recommendation_actions").select("month,rec_key,kind,title,action,merchant_key,category,baseline_amount,monthly_impact").eq("user_id", userId).limit(200)).data ?? []),
   ]);
-  const [debtsRows, recurringRows, fixedConfRows, firstBenefitRow] = await Promise.all([
+  const [debtsRows, recurringRows, fixedConfRows, firstBenefitRow, fixedPrefRows] = await Promise.all([
     safe<any[]>([], async () => (await sb.from("debts").select("installment_amount,installments_total,installments_paid,next_installment_due,next_installment_amount,status,kind").eq("user_id", userId).eq("status", "active")).data ?? []),
     safe<any[]>([], async () => (await sb.from("recurring_rules").select("amount,frequency,start_date,end_date,kind,status").eq("user_id", userId).eq("status", "active").eq("kind", "expense")).data ?? []),
     safe<any[]>([], async () => (await sb.from("fixed_bill_confirmations").select("category_id,month,amount").eq("user_id", userId).eq("month", monthStart)).data ?? []),
     safe<any>(null, async () => (await sb.from("benefit_entries").select("occurred_on").eq("user_id", userId).order("occurred_on", { ascending: true }).limit(1).maybeSingle()).data),
+    safe<any[]>([], async () => (await sb.from("fixed_bill_preferences").select("category_id,mode").eq("user_id", userId)).data ?? []),
   ]);
   // Primeiro mês completo com o Ticket: se o primeiro registro não é do dia 1, conta a partir do mês seguinte.
   const dailyHabitualFrom = (() => {
@@ -147,6 +148,8 @@ export async function loadReportV2(sb: any, userId: string, today: string, param
     fixedBills: {
       confirmations: fixedConfRows.map((r) => ({ categoryId: String(r.category_id), month: String(r.month).slice(0, 7), amount: n(r.amount) })),
       dailyHabitualFrom,
+      include: fixedPrefRows.filter((r) => r.mode === "include").map((r) => String(r.category_id)),
+      exclude: fixedPrefRows.filter((r) => r.mode === "exclude").map((r) => String(r.category_id)),
     },
     profile: profileRow ? {
       asOf: String(profileRow.as_of), closedMonths: n(profileRow.closed_months_analyzed),

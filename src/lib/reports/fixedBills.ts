@@ -19,3 +19,18 @@ export function useConfirmFixedBill(month: string) {
     return true;
   }, [user, month, qc]);
 }
+
+// Tirar uma categoria das contas fixas ou incluir outra. Vale para todos os meses (uma linha por categoria).
+export function useFixedBillPreference() {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  return useCallback(async (categoryId: string, mode: "include" | "exclude") => {
+    if (!user) return false;
+    const { error } = await (supabase as any).from("fixed_bill_preferences").upsert({
+      user_id: user.id, category_id: categoryId, mode, updated_at: new Date().toISOString(),
+    }, { onConflict: "user_id,category_id" });
+    if (error) return false;
+    await qc.invalidateQueries({ queryKey: ["report-v2"] });
+    return true;
+  }, [user, qc]);
+}

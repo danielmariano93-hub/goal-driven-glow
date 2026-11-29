@@ -6,7 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { CompareKind, FixedBillV2, OverviewV2, Recommendation, ReportV2 } from "@/lib/engine/reportV2";
 import { buildEditorial, type Anchor, type Editorial } from "@/lib/engine/reportEditorial";
 import { useRecommendationAction } from "@/lib/reports/recommendationActions";
-import { useConfirmFixedBill } from "@/lib/reports/fixedBills";
+import { useConfirmFixedBill, useFixedBillPreference } from "@/lib/reports/fixedBills";
 import { cn } from "@/lib/utils";
 import { CategoriesPanel, QualityList } from "@/components/reports/v2/tabs";
 import { ActionCard, ChartReadout, Chip, DisclosureSheet, LedgerLines, brl0, brl2, ddmm, mon, monthFull, monthTitle, signed0, smoothPath, useSheet } from "@/components/reports/v2/ui";
@@ -344,10 +344,16 @@ const daysText = (d: number[]) => d.length === 0 ? "" : d.length === 1 ? `dia ${
 function FixedBills({ rep }: { rep: ReportV2 }) {
   const f = rep.overview?.purchases?.fixed;
   const confirm = useConfirmFixedBill(rep.month);
+  const setPref = useFixedBillPreference();
+  const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
   if (!f) return null;
+  const fixedIds = new Set(f.items.map((i) => i.id).filter(Boolean));
+  // Categorias que dá para incluir: as com compra no mês que ainda não estão na lista (inclusive uma que foi tirada).
+  const candidates = (rep.overview?.purchases?.categories ?? []).filter((c) => c.id && !fixedIds.has(c.id));
+  const pref = async (id: string, mode: "include" | "exclude") => { setBusy(true); await setPref(id, mode); setBusy(false); };
   const pct = f.expected > 0 ? Math.min(100, Math.round((f.paid / f.expected) * 100)) : 0;
   const save = async (b: FixedBillV2) => {
     const v = Number(value.replace(/\./g, "").replace(",", "."));
@@ -382,6 +388,14 @@ function FixedBills({ rep }: { rep: ReportV2 }) {
                   ? <Link to={`/app/lancamentos?ids=${b.ids.join(",")}`} className="text-sm font-bold tabular-nums text-foreground">{brl0(b.paid)}</Link>
                   : b.id ? <button type="button" onClick={() => { setEditing(key); setValue(String(Math.round(b.expected * 100) / 100).replace(".", ",")); }} className="min-h-[32px] text-xs font-semibold text-[#6D3BFF]">{b.basis === "confirmed" ? "Mudar valor" : "Confirmar valor"}</button>
                   : <span className="text-sm text-[#666274]">—</span>}
+                {b.id ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger aria-label={`Opções de ${billName(b).toLowerCase()}`} className="-mr-1 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#666274] hover:bg-[#F1EEF8]"><MoreHorizontal size={16} aria-hidden /></DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem disabled={busy} onSelect={() => void pref(b.id!, "exclude")}>Não é conta fixa</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
               </div>
               {editing === key ? (
                 <form className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(b); }}>
@@ -398,6 +412,14 @@ function FixedBills({ rep }: { rep: ReportV2 }) {
         })}
       </ul>
       {f.pendingCount > 0 ? <p className="mt-1 text-xs leading-4 text-[#666274]">Quando você lançar a conta, vale o valor lançado.</p> : null}
+      {candidates.length ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger disabled={busy} className="mt-2 inline-flex min-h-[32px] items-center text-xs font-semibold text-[#6D3BFF]">+ Incluir outra conta</DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
+            {candidates.map((c) => <DropdownMenuItem key={c.id!} onSelect={() => void pref(c.id!, "include")}>{c.name}</DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
     </div>
   );
 }
