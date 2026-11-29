@@ -72,4 +72,11 @@ describe("Contas fixas × dia a dia", () => {
     expect(d.refMonths).toEqual(["2026-09", "2026-10"]);
     expect(d.curve[28].habitual).toBe(1900); // set e out: 1000 + 100 + 800
   });
+  it("o usuário pode tirar uma conta (até moradia) ou incluir outra categoria", () => {
+    const p = buildPurchases({ rows, lookahead: [], month: "2026-11", windowDays: 29, refMonths: months, windowOf: () => 29, compare: "previous",
+      fixedBills: { confirmations: [], dailyHabitualFrom: "2026-09", exclude: ["Energia", "Moradia"], include: ["Dízimo"] } })!;
+    expect(p.fixed!.items.map((i) => i.name).sort()).toEqual(["Dízimo", "Seguros"]);
+    expect(p.fixed!.items.find((i) => i.name === "Dízimo")).toMatchObject({ status: "paid", paid: 900 });
+    expect(p.daily.bought).toBe(720); // alimentação 400 + vestuário 100 + luz 220
+  });
 });

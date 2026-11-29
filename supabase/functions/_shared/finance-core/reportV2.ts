@@ -63,7 +63,7 @@ export interface V2Inputs {
   projectionHistory?: Array<{ month: string; asOf: string; projectedConsumption: number | null; projectedEnd: number | null }>;
   /** Ações aceitas/dispensadas pelo usuário. */
   /** Contas fixas: valores confirmados pelo usuário por mês e o primeiro mês completo com o Ticket (base do "normal" do dia a dia). */
-  fixedBills?: { confirmations: Array<{ categoryId: string; month: string; amount: number }>; dailyHabitualFrom: string | null };
+  fixedBills?: { confirmations: Array<{ categoryId: string; month: string; amount: number }>; dailyHabitualFrom: string | null; include?: string[]; exclude?: string[] };
   recommendationActions?: Array<{ month: string; recKey: string; kind: string; title: string; action: "accepted" | "dismissed"; merchantKey: string | null; category: string | null; baselineAmount: number | null; monthlyImpact: number | null }>;
 }
 
@@ -474,12 +474,16 @@ const normName = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "
 /** Quais categorias são contas fixas e quanto se espera de cada uma no mês (puro, exportado para teste).
  *  Regra: nome de conta (luz, internet, seguro...) presente em pelo menos 4 dos últimos 6 meses (contando o mês).
  *  Moradia entra sempre. Esperado = lançado no mês; senão o valor confirmado; senão a estimativa. */
-export function buildFixedBills(a: { all: Cls[]; month: string; windowDays: number; confirmations: Array<{ categoryId: string; month: string; amount: number }> }): FixedBillsV2 | null {
+export function buildFixedBills(a: { all: Cls[]; month: string; windowDays: number; confirmations: Array<{ categoryId: string; month: string; amount: number }>; include?: string[]; exclude?: string[] }): FixedBillsV2 | null {
+  // Escolha do usuário vence a regra: incluída entra sempre; tirada nunca entra (nem moradia).
+  const include = new Set(a.include ?? []);
+  const exclude = new Set(a.exclude ?? []);
   const keyOf = (r: Cls) => r.categoryId ?? `__${r.category}`;
   const byKey = new Map<string, { id: string | null; name: string; months: Map<string, Cls[]> }>();
   for (const r of a.all) {
     if (!r.chartDay || r.amount === 0) continue;
-    if (!FIXED_BILL_NAME.test(normName(r.category))) continue;
+    if (r.categoryId && exclude.has(r.categoryId)) continue;
+    if (!(r.categoryId && include.has(r.categoryId)) && !FIXED_BILL_NAME.test(normName(r.category))) continue;
     const m = monthOf(r.chartDay);
     const e = byKey.get(keyOf(r)) ?? { id: r.categoryId, name: r.category, months: new Map() };
     (e.months.get(m) ?? e.months.set(m, []).get(m)!).push(r);
@@ -491,10 +495,11 @@ export function buildFixedBills(a: { all: Cls[]; month: string; windowDays: numb
   for (const e of byKey.values()) {
     const total = (m: string) => round2((e.months.get(m) ?? []).reduce((t, r) => t + r.amount, 0));
     const forced = FIXED_BILL_FORCED.test(normName(e.name));
+    const chosen = Boolean(e.id && include.has(e.id));
     const present = last6.filter((m) => total(m) > 0).length;
-    if (!forced && present < 4) continue;
+    if (!forced && !chosen && present < 4) continue;
     const priorTotals = prior.map(total).filter((v) => v > 0);
-    if (!priorTotals.length && !forced) continue;
+    if (!priorTotals.length && !forced && !chosen) continue;
     const estimate = priorTotals.length
       ? round2(forced ? priorTotals.slice(0, 3).reduce((t, v) => t + v, 0) / Math.min(3, priorTotals.length) : median(priorTotals))
       : null;
@@ -550,7 +555,7 @@ export function buildPurchases(a: { rows: Cls[]; lookahead: Cls[]; month: string
 
   // Dia a dia = compras menos contas fixas. O "normal" usa só meses completos com o Ticket (antes dele, a comida
   // saía do bolso e o normal ficaria inflado).
-  const fixed = buildFixedBills({ all, month: a.month, windowDays: a.windowDays, confirmations: a.fixedBills?.confirmations ?? [] });
+  const fixed = buildFixedBills({ all, month: a.month, windowDays: a.windowDays, confirmations: a.fixedBills?.confirmations ?? [], include: a.fixedBills?.include, exclude: a.fixedBills?.exclude });
   const fixedKeys = new Set((fixed?.items ?? []).map((i) => i.id ?? `__${i.name}`));
   const isDaily = (r: Cls) => !fixedKeys.has(r.categoryId ?? `__${r.category}`);
   const from = a.fixedBills?.dailyHabitualFrom ?? null;
