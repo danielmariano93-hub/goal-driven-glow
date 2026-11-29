@@ -510,9 +510,13 @@ export function buildFixedBills(a: { all: Cls[]; month: string; windowDays: numb
     const paid = round2(cur.reduce((t, r) => t + r.amount, 0));
     const conf = e.id ? a.confirmations.find((c) => c.categoryId === e.id && c.month === a.month) : undefined;
     const confirmed = conf ? round2(conf.amount) : null;
-    const status: FixedBillV2["status"] = paid > 0 ? "paid" : "pending";
-    const expected = paid > 0 ? paid : confirmed ?? estimate ?? 0;
-    const basis: FixedBillV2["basis"] = paid > 0 ? "paid" : confirmed != null ? "confirmed" : forced ? "average3" : "median";
+    // Moradia só conta como paga quando o lançado cobre ao menos metade do esperado (uma compra pequena na
+    // categoria não é o aluguel). Mesma regra do previsto no banco (`fixed_bills_sync_rent`).
+    const target = confirmed ?? estimate;
+    const isPaid = paid > 0 && (!forced || target == null || paid >= target * 0.5);
+    const status: FixedBillV2["status"] = isPaid ? "paid" : "pending";
+    const expected = isPaid ? paid : target ?? 0;
+    const basis: FixedBillV2["basis"] = isPaid ? "paid" : confirmed != null ? "confirmed" : forced ? "average3" : "median";
     items.push({
       id: e.id, name: e.name, status, paid, expected: round2(expected), basis, estimate, confirmed, typicalDay,
       days: [...new Set(cur.map((r) => dayOfMonth(r.chartDay!)))].sort((x, y) => x - y),
