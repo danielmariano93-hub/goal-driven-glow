@@ -3,9 +3,10 @@ import { Link } from "react-router-dom";
 import { AlertTriangle, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Download, Loader2, MoreHorizontal, Printer, RefreshCw, RotateCcw } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { CompareKind, OverviewV2, Recommendation, ReportV2 } from "@/lib/engine/reportV2";
+import type { CompareKind, FixedBillV2, OverviewV2, Recommendation, ReportV2 } from "@/lib/engine/reportV2";
 import { buildEditorial, type Anchor, type Editorial } from "@/lib/engine/reportEditorial";
 import { useRecommendationAction } from "@/lib/reports/recommendationActions";
+import { useConfirmFixedBill } from "@/lib/reports/fixedBills";
 import { cn } from "@/lib/utils";
 import { CategoriesPanel, QualityList } from "@/components/reports/v2/tabs";
 import { ActionCard, ChartReadout, Chip, DisclosureSheet, LedgerLines, brl0, brl2, ddmm, mon, monthFull, monthTitle, signed0, smoothPath, useSheet } from "@/components/reports/v2/ui";
@@ -265,18 +266,22 @@ function Complementary({ ed }: { ed: Editorial }) {
 
 function SpendTrend({ o, rep }: { o: OverviewV2; rep: ReportV2 }) {
   // Linha principal = compras feitas no mês (data da compra); o que veio de meses anteriores é uma linha à parte.
+  // Com contas fixas separadas, a linha é só o dia a dia (sem aluguel, luz...) e não há linha de meses anteriores.
   const pv = o.purchases;
+  const daily = pv?.daily && pv.daily.curve.length >= 2 ? pv.daily : null;
   const usePv = !!pv && pv.curve.length >= 2;
-  const pts = usePv ? pv!.curve.map((p) => ({ day: p.day, current: p.current, habitual: p.habitual ?? p.current })) : o.curve;
-  const hasHab = usePv ? pv!.curve.some((p) => p.habitual != null) : true;
-  const carried = usePv ? pv!.carried : 0;
+  const src = daily ? daily.curve : usePv ? pv!.curve : null;
+  const pts = src ? src.map((p) => ({ day: p.day, current: p.current, habitual: p.habitual ?? p.current })) : o.curve;
+  const hasHab = src ? src.some((p) => p.habitual != null) : true;
+  const carried = usePv && !daily ? pv!.carried : 0;
+  const habMonths = daily ? daily.refMonths.length : o.habitual?.months.length ?? 0;
   const gid = useId().replace(/:/g, "");
   const [sel, setSel] = useState<number | null>(null);
   const { ref, w: W } = useWidth();
   if (!pts || pts.length < 2) return <p className="text-sm text-[#666274]">A curva aparece a partir do segundo dia com gasto.</p>;
   // Projeção do consumo, deslocada para a base de compras do mês (o que veio de antes é fixo).
   const shift = usePv && o.curve && o.curve.length ? pts[pts.length - 1].current - o.curve[o.curve.length - 1].current : 0;
-  const proj = rep.isCurrentMonth && o.curveProjection ? o.curveProjection.map((p) => ({ ...p, value: Math.max(0, p.value + shift), low: Math.max(0, p.low + shift), high: Math.max(0, p.high + shift) })) : null;
+  const proj = !daily && rep.isCurrentMonth && o.curveProjection ? o.curveProjection.map((p) => ({ ...p, value: Math.max(0, p.value + shift), low: Math.max(0, p.low + shift), high: Math.max(0, p.high + shift) })) : null;
   const H = 220; const L = 36; const R = 56; const T = 14; const B = 22;
   const lastDay = proj ? proj[proj.length - 1].day : lastDayOf(rep.month);
   const last = pts[pts.length - 1];
@@ -297,13 +302,13 @@ function SpendTrend({ o, rep }: { o: OverviewV2; rep: ReportV2 }) {
   return (
     <figure ref={ref} className="print:break-inside-avoid">
       <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs leading-4 text-[#666274]">
-        <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#6D3BFF]" aria-hidden />{usePv ? "Compras deste mês" : "Realizado"}</span>
-        {hasHab ? <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#8B5CF6]/60" aria-hidden />Seu normal (últimos {o.habitual?.months.length ?? 0} meses)</span> : null}
+        <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#6D3BFF]" aria-hidden />{daily ? "Dia a dia" : usePv ? "Compras deste mês" : "Realizado"}</span>
+        {hasHab ? <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#8B5CF6]/60" aria-hidden />Seu normal ({daily ? daily.refMonths.map(mon).join(" e ") : `últimos ${habMonths} meses`})</span> : null}
         {carried > 0 ? <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-[#8A8698]" aria-hidden />Vem de meses anteriores</span> : null}
         {proj ? <span className="inline-flex items-center gap-1.5"><span className="w-4 border-t-2 border-dashed border-[#6D3BFF]" aria-hidden />Previsão</span> : null}
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block touch-none select-none" role="img"
-        aria-label={`${usePv ? "Compras feitas no mês" : "Consumo"}, acumulado em reais por dia: ${brl0(last.current)} até o dia ${last.day}${hasHab ? `, contra ${brl0(last.habitual)} no habitual` : ""}${carried > 0 ? `; mais ${brl0(carried)} de meses anteriores` : ""}${end ? `; projeção de ${brl0(end.value)} no dia ${end.day}` : ""}.`}
+        aria-label={`${daily ? "Gastos do dia a dia" : usePv ? "Compras feitas no mês" : "Consumo"}, acumulado em reais por dia: ${brl0(last.current)} até o dia ${last.day}${hasHab ? `, contra ${brl0(last.habitual)} no habitual` : ""}${carried > 0 ? `; mais ${brl0(carried)} de meses anteriores` : ""}${end ? `; projeção de ${brl0(end.value)} no dia ${end.day}` : ""}.`}
         onPointerDown={(e) => pick(e.clientX, (e.currentTarget as SVGSVGElement).getBoundingClientRect())}
         onPointerMove={(e) => { if (e.buttons) pick(e.clientX, (e.currentTarget as SVGSVGElement).getBoundingClientRect()); }}>
         <defs><linearGradient id={`a${gid}`} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={C.primary} stopOpacity={0.14} /><stop offset="100%" stopColor={C.primary} stopOpacity={0} /></linearGradient></defs>
@@ -324,11 +329,76 @@ function SpendTrend({ o, rep }: { o: OverviewV2; rep: ReportV2 }) {
       </svg>
       <ChartReadout>
         {s ? <span className="flex flex-wrap items-center justify-between gap-x-3">
-          <span>Até o dia {s.day}, você {usePv ? "comprou" : "gastou"} <b>{brl0(s.current)}</b>{hasHab ? <>. Seu normal até esse dia: {brl0(s.habitual)}</> : null}.{carried > 0 ? <><br />Fora isso, {brl0(carried)} vêm de meses anteriores.</> : null}</span>
+          <span>Até o dia {s.day}, você {daily ? "gastou" : usePv ? "comprou" : "gastou"} <b>{brl0(s.current)}</b>{daily ? " no dia a dia" : ""}{hasHab ? <>. Seu normal até esse dia: {brl0(s.habitual)}</> : null}.{carried > 0 ? <><br />Fora isso, {brl0(carried)} vêm de meses anteriores.</> : null}</span>
           <Link to={`/app/lancamentos?start=${rep.month}-01&end=${rep.month}-${String(s.day).padStart(2, "0")}`} className="inline-flex min-h-[32px] items-center font-semibold text-[#6D3BFF]">Ver compras de 1 a {s.day} ›</Link>
         </span> : <>Toque no gráfico para ver um dia.</>}
       </ChartReadout>
     </figure>
+  );
+}
+
+const BILL_LABEL: Record<string, string> = { moradia: "Aluguel", energia: "Luz", seguros: "Seguro" };
+const billName = (b: FixedBillV2) => BILL_LABEL[b.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()] ?? b.name;
+const daysText = (d: number[]) => d.length === 0 ? "" : d.length === 1 ? `dia ${d[0]}` : `dias ${d.slice(0, -1).join(", ")} e ${d[d.length - 1]}`;
+
+function FixedBills({ rep }: { rep: ReportV2 }) {
+  const f = rep.overview?.purchases?.fixed;
+  const confirm = useConfirmFixedBill(rep.month);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  if (!f) return null;
+  const pct = f.expected > 0 ? Math.min(100, Math.round((f.paid / f.expected) * 100)) : 0;
+  const save = async (b: FixedBillV2) => {
+    const v = Number(value.replace(/\./g, "").replace(",", "."));
+    if (!b.id || !(v > 0)) return;
+    setSaving(true);
+    const ok = await confirm(b.id, v);
+    setSaving(false);
+    if (ok) setEditing(null);
+  };
+  return (
+    <div data-testid="fixed-bills">
+      <Sub>Contas fixas de {monthFull(rep.month).toLowerCase()}</Sub>
+      <div className="mt-2 flex justify-between text-xs leading-4 text-[#666274]"><span>{brl0(f.paid)} pagos</span><span>de ~{brl0(f.expected)} esperados</span></div>
+      <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-[#EAE4F7]" aria-hidden><div className="h-full rounded-full bg-[#6D3BFF]" style={{ width: `${pct}%` }} /></div>
+      <ul className="mt-2 divide-y divide-[#EAE4F7]">
+        {f.items.map((b) => {
+          const paid = b.status === "paid";
+          const key = b.id ?? b.name;
+          return (
+            <li key={key} className="py-2.5" data-testid="fixed-bill">
+              <div className="flex items-center gap-2.5">
+                <span className={cn("min-w-[56px] rounded-full px-2 py-0.5 text-center text-xs font-bold", paid ? "bg-[#16A37A]/10 text-[#16A37A]" : "bg-[#E9A23B]/15 text-[#8A5A00] dark:text-[#F2C46B]")}>{paid ? "Pago" : "Falta"}</span>
+                <span className="min-w-0 flex-1 text-sm leading-5">
+                  {billName(b)}
+                  <span className="block text-xs leading-4 text-[#666274]">
+                    {paid ? daysText(b.days)
+                      : b.basis === "confirmed" ? `você confirmou ${brl0(b.expected)}`
+                      : `${b.typicalDay ? `costuma cair dia ${b.typicalDay} · ` : ""}~${brl0(b.expected)}${b.basis === "average3" ? " (média dos 3 últimos meses)" : ""}`}
+                  </span>
+                </span>
+                {paid
+                  ? <Link to={`/app/lancamentos?ids=${b.ids.join(",")}`} className="text-sm font-bold tabular-nums text-foreground">{brl0(b.paid)}</Link>
+                  : b.id ? <button type="button" onClick={() => { setEditing(key); setValue(String(Math.round(b.expected * 100) / 100).replace(".", ",")); }} className="min-h-[32px] text-xs font-semibold text-[#6D3BFF]">{b.basis === "confirmed" ? "Mudar valor" : "Confirmar valor"}</button>
+                  : <span className="text-sm text-[#666274]">—</span>}
+              </div>
+              {editing === key ? (
+                <form className="mt-2 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(b); }}>
+                  <label className="flex flex-1 items-center gap-1.5 rounded-xl border border-[#DDD8E9] bg-card px-3 text-sm">
+                    <span className="text-[#666274]">R$</span>
+                    <input autoFocus inputMode="decimal" aria-label={`Valor de ${billName(b).toLowerCase()} neste mês`} value={value} onChange={(e) => setValue(e.target.value)} className="min-h-[40px] w-full bg-transparent tabular-nums outline-none" />
+                  </label>
+                  <button type="submit" disabled={saving} className="min-h-[40px] rounded-xl bg-[#6D3BFF] px-3 text-sm font-semibold text-white disabled:opacity-60">{saving ? "Salvando" : "Salvar"}</button>
+                  <button type="button" onClick={() => setEditing(null)} className="min-h-[40px] px-2 text-sm text-[#666274]">Cancelar</button>
+                </form>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {f.pendingCount > 0 ? <p className="mt-1 text-xs leading-4 text-[#666274]">Quando você lançar a conta, vale o valor lançado.</p> : null}
+    </div>
   );
 }
 
@@ -481,17 +551,27 @@ function GastosChapter({ rep, compare, onCompare, month }: { rep: ReportV2; comp
   const debtWarn = rep.quality.find((q) => q.code === "debt_unsplit");
   const pv = o.purchases;
   const pvHab = pv && pv.curve.length ? pv.curve[pv.curve.length - 1].habitual : null;
+  const dHab = pv?.daily && pv.daily.curve.length ? pv.daily.curve[pv.daily.curve.length - 1].habitual : null;
   return (
     <Chapter id="gastos" title="Seu dinheiro neste mês">
       <div className="lg:grid lg:grid-cols-12 lg:gap-4">
       <Block label={pv ? "Seus gastos no mês" : "Consumo do mês"} className="lg:col-span-7">
       {pv ? (
         <div data-testid="purchases-summary">
+          {pv.daily && pv.fixed ? (<>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl bg-[#F1EEF8] p-3 dark:bg-muted"><div className="text-xs text-[#666274]">Dia a dia</div><Amount v={pv.daily.bought} size="ch" className="text-[#21164F] dark:text-foreground" />{dHab != null && dHab > 0 ? <div className="mt-1 text-xs leading-4 text-[#666274]">seu normal até {rep.isCurrentMonth ? "hoje" : "o fim do mês"}: {brl0(dHab)}</div> : null}</div>
+              <div className="rounded-2xl bg-[#F1EEF8] p-3 dark:bg-muted"><div className="text-xs text-[#666274]">Contas fixas</div><div className="text-[28px] font-bold tabular-nums leading-[36px] text-[#21164F] dark:text-foreground">{pv.fixed.paidCount} de {pv.fixed.items.length}</div><div className="mt-1 text-xs leading-4 text-[#666274]">{pv.fixed.pendingCount === 0 ? "todas pagas" : `pagas · falta ${pv.fixed.items.filter((i) => i.status === "pending").map((i) => billName(i).toLowerCase()).join(", ")}`}</div></div>
+            </div>
+            {dHab != null && dHab > 0 ? <p className="mt-2 text-[15px] leading-[22px]">No dia a dia, você gastou <b>{Math.abs(Math.round(((pv.daily.bought - dHab) / dHab) * 100))}% {pv.daily.bought <= dHab ? "menos" : "mais"}</b> que o normal {rep.isCurrentMonth ? "até hoje" : "no mês"}.</p> : null}
+            <p className="mt-1 text-sm leading-5 text-[#666274]">No total, <b className="text-foreground">{brl0(o.consumption)}</b> pesam neste mês{pv.carried > 0 ? <>, contando {brl0(pv.carried)} de parcelas e compras de meses anteriores</> : null}.</p>
+          </>) : (<>
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-2xl bg-[#F1EEF8] p-3 dark:bg-muted"><div className="text-xs text-[#666274]">Compras deste mês</div><Amount v={pv.bought} size="ch" className="text-[#21164F] dark:text-foreground" />{pvHab != null && pvHab > 0 ? <div className="mt-1 text-xs leading-4 text-[#666274]">{Math.abs(Math.round(((pv.bought - pvHab) / pvHab) * 100))}% {pv.bought <= pvHab ? "abaixo" : "acima"} do seu normal ({brl0(pvHab)})</div> : null}</div>
             <div className="rounded-2xl bg-[#F1EEF8] p-3 dark:bg-muted"><div className="text-xs text-[#666274]">Vem de meses anteriores</div><div className="text-[22px] font-bold tabular-nums leading-tight text-[#6E6A7C] dark:text-muted-foreground">{brl0(pv.carried)}</div><div className="text-[11px] leading-4 text-[#666274]">parcelas e compras antigas</div></div>
           </div>
           <p className="mt-2 text-sm leading-5 text-[#666274]">No total, <b className="text-foreground">{brl0(o.consumption)}</b> pesam neste mês.</p>
+          </>)}
         </div>
       ) : (<>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -503,10 +583,11 @@ function GastosChapter({ rep, compare, onCompare, month }: { rep: ReportV2; comp
       {debtWarn && o.debt.unsplit > 0 ? <p className="mt-2 flex items-start gap-1.5 text-xs leading-4 text-[#B7791F]"><AlertTriangle size={13} className="mt-px shrink-0" aria-hidden />{brl0(o.debt.unsplit)} em pagamentos de dívida sem juros informados: o consumo pode estar subestimado.</p> : null}
       <div className="mt-4">
         <SpendTrend o={o} rep={rep} />
-        {calendar ? <p className="mt-2 text-sm leading-[21px] text-[#666274]">Algumas contas do mês ainda vão vencer.</p> : null}
+        {calendar && !pv?.fixed ? <p className="mt-2 text-sm leading-[21px] text-[#666274]">Algumas contas do mês ainda vão vencer.</p> : null}
       </div>
       </Block>
       <div className="mt-3 space-y-3 lg:col-span-5 lg:mt-0">
+        {pv?.fixed ? <Block label="Contas fixas do mês"><FixedBills rep={rep} /></Block> : null}
         <Block label="Para onde foi seu dinheiro"><CategoryMix rep={rep} /></Block>
         <Block label="O que mais mudou"><ChangeDrivers rep={rep} /></Block>
       </div>
