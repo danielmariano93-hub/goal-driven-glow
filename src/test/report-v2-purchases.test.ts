@@ -79,4 +79,10 @@ describe("Contas fixas × dia a dia", () => {
     expect(p.fixed!.items.find((i) => i.name === "Dízimo")).toMatchObject({ status: "paid", paid: 900 });
     expect(p.daily.bought).toBe(720); // alimentação 400 + vestuário 100 + luz 220
   });
+  it("uma compra pequena em moradia não marca o aluguel como pago", () => {
+    const small = classifyLedger([...entries, e("pastel", "2026-11-08", 13.9, "Moradia")], {}, () => false, "2026-11").rows;
+    const p = buildPurchases({ rows: small, lookahead: [], month: "2026-11", windowDays: 29, refMonths: months, windowOf: () => 29, compare: "previous", fixedBills: { confirmations: [], dailyHabitualFrom: "2026-09" } })!;
+    expect(p.fixed!.items.find((i) => i.name === "Moradia")).toMatchObject({ status: "pending", expected: 3657.41, paid: 13.9 });
+  });
 });
+

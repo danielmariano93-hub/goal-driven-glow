@@ -34,6 +34,8 @@ export type ExistingTx = {
   movement_kind?: string | null;
   import_source_id?: string | null;
   status?: string | null;
+  /** 'fixed_bill:...' = aluguel previsto criado pelo Nino (conta fixa). */
+  external_id?: string | null;
   /** 'reimbursement' = recebimento de rolê registrado pelo Nino ao marcar "Recebi". */
   split_transaction_role?: string | null;
 };
@@ -134,6 +136,8 @@ export function classifyBatch(
   const lineIndex = new Map<string, ExistingTx>();
   // Lançamento supersedido é histórico corrigido: não pode absorver item novo.
   existing = existing.filter((tx) => (tx.status ?? "confirmed") !== "superseded");
+  // Previsto de conta fixa ainda planejado não é o lançamento real: o real entra e o previsto é substituído no banco.
+  existing = existing.filter((tx) => !(tx.status === "planned" && String(tx.external_id ?? "").startsWith("fixed_bill:")));
   for (const tx of existing) {
     if (tx.source_document_id && tx.source_line_index !== null && tx.source_line_index !== undefined) {
       lineIndex.set(`${tx.source_document_id}#${tx.source_line_index}`, tx);
@@ -393,7 +397,7 @@ export async function fetchExistingCandidates(
   // Data API devolvia no máximo 1.000 linhas ignorando o limite pedido.
   const data = await fetchAllPages<ExistingTx>((a, b) => sb
     .from("transactions")
-    .select("id, type, amount, occurred_at, posted_at, description, raw_description, bank_reference, dedupe_fingerprint, movement_kind, import_source_id, source_document_id, source_line_index, status, split_transaction_role")
+    .select("id, type, amount, occurred_at, posted_at, description, raw_description, bank_reference, dedupe_fingerprint, movement_kind, import_source_id, source_document_id, source_line_index, status, split_transaction_role, external_id")
     .eq("user_id", user_id)
     .gte("occurred_at", from)
     .lte("occurred_at", to)
