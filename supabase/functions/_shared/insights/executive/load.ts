@@ -102,7 +102,7 @@ export function toLedger(
   return out;
 }
 
-export async function loadExecutiveInput(sb: any, userId: string, asOf: string, monthsBack = 12, opts: { includeDebtPayments?: boolean } = {}): Promise<ExecutiveInput> {
+export async function loadExecutiveInput(sb: any, userId: string, asOf: string, monthsBack = 12, opts: { includeDebtPayments?: boolean; withLookahead?: boolean } = {}): Promise<ExecutiveInput & { lookahead?: LedgerEntry[] }> {
   const to = `${asOf.slice(0, 7)}-31`;
   const from = (() => {
     const d = new Date(`${asOf.slice(0, 7)}-01T12:00:00Z`);
@@ -138,6 +138,8 @@ export async function loadExecutiveInput(sb: any, userId: string, asOf: string, 
   return {
     as_of: asOf,
     entries: toLedger(rows, categories, aliases, { from, to }, opts),
+    // Competência do mês seguinte (compra no cartão depois do fechamento): só para "comprado no mês".
+    ...(opts.withLookahead ? { lookahead: toLedger(rows, categories, aliases, { from: shiftDays(`${asOf.slice(0, 7)}-01`, 31).slice(0, 7) + "-01", to: shiftDays(`${asOf.slice(0, 7)}-01`, 31).slice(0, 7) + "-31" }, opts) } : {}),
     anticipations: collectAnticipations(rows),
     future_installments: ((installments ?? []) as any[])
       .filter((row) => String(row.status ?? "") !== "paid" && !row.absorbed_by_statement_id)

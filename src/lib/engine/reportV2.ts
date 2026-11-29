@@ -40,6 +40,9 @@ export interface V2Inputs {
   entries: V2Entry[];
   /** `debt_payments` por id de lançamento: o que amortizou e o que foi juros/encargos. */
   debtSplits: Record<string, DebtSplit>;
+  /** Lançamentos com competência no mês seguinte ao contado (compras no cartão depois do fechamento). Só servem para
+   *  "comprado no mês"; não entram em consumo, resultado nem habitual da fatura. */
+  lookaheadEntries?: V2Entry[];
   /** Classificador de flexibilidade por nome de categoria (o mesmo do perfil financeiro). */
   isStructuralCategory: (name: string) => boolean;
   profile: ProfileLite | null;
@@ -115,6 +118,26 @@ export interface OverviewV2 {
   curve: CurvePoint[] | null;
   curveProjection: ProjectionPoint[] | null;
   windowDays: number;
+  /** Compras feitas no mês (pela data da compra) × o que veio de meses anteriores (parcelas antigas e compras do mês
+   *  anterior que fecharam na fatura deste mês). Visão principal da aba Gastos (decisão do dono do produto, 29/11). */
+  purchases: PurchasesV2 | null;
+}
+
+export interface PurchaseCategoryV2 { id: string | null; name: string; total: number; share: number; count: number; previous: number; deltaPct: number | null; ids: string[] }
+export interface CarriedCategoryV2 { id: string | null; name: string; total: number; count: number; oldInstallments: number; previousMonthPurchases: number; ids: string[] }
+export interface PurchasesV2 {
+  /** Comprado no mês até hoje: compras feitas entre o dia 1 e hoje, inclusive no cartão depois do fechamento. */
+  bought: number;
+  /** Pesa no mês, mas foi comprado antes: parcelas 2+ de compras antigas + compras do mês anterior na fatura deste mês. */
+  carried: number;
+  carriedOldInstallments: number;
+  carriedPreviousMonth: number;
+  /** Compras no cartão feitas neste mês que vão para a fatura do mês seguinte (já dentro de `bought`). */
+  boughtNextInvoice: number;
+  curve: Array<{ day: number; current: number; habitual: number | null }>;
+  categories: PurchaseCategoryV2[];
+  carriedCategories: CarriedCategoryV2[];
+  previousRange: { start: string; end: string } | null;
 }
 
 export interface CategoryRowV2 {
@@ -415,6 +438,68 @@ function monthClasses(rows: Cls[], month: string, upTo: number): ClassTotals {
   return c;
 }
 
+/** Compras do mês × vindo de meses anteriores (ver `PurchasesV2`). `chartDay` é a data da compra; parcela 2+ de compra
+ *  antiga não tem `chartDay` (não é gasto de nenhum dia do período). */
+export function buildPurchases(a: { rows: Cls[]; lookahead: Cls[]; month: string; windowDays: number; refMonths: string[]; windowOf: (m: string) => number; compare: CompareKind }): PurchasesV2 | null {
+  const all = [...a.rows, ...a.lookahead];
+  const boughtIn = (m: string, upTo: number) => all.filter((r) => r.chartDay && monthOf(r.chartDay) === m && dayOfMonth(r.chartDay) <= upTo);
+  const cur = boughtIn(a.month, a.windowDays);
+  const carriedRows = a.rows.filter((r) => r.month === a.month && r.day <= a.windowDays && !(r.chartDay && monthOf(r.chartDay) === a.month));
+  if (!cur.length && !carriedRows.length) return null;
+  const sum = (xs: Cls[]) => round2(xs.reduce((t, r) => t + r.amount, 0));
+  const bought = sum(cur);
+  const old = carriedRows.filter((r) => !r.chartDay);
+  const prevMonthBuys = carriedRows.filter((r) => r.chartDay);
+
+  const cumulative = (m: string, upTo: number) => {
+    const per = new Array<number>(32).fill(0);
+    for (const r of boughtIn(m, upTo)) per[dayOfMonth(r.chartDay!)] += r.amount;
+    let run = 0; const out: number[] = [];
+    for (let d = 1; d <= upTo; d += 1) { run += per[d]; out.push(run); }
+    return out;
+  };
+  const curCum = cumulative(a.month, a.windowDays);
+  const refs = a.refMonths.length >= 2 ? a.refMonths.map((m) => { const own = cumulative(m, a.windowOf(m)); return Array.from({ length: a.windowDays }, (_, i) => own[Math.min(i, own.length - 1)] ?? 0); }) : null;
+  const curve = curCum.map((v, i) => ({ day: i + 1, current: round2(v), habitual: refs ? round2(median(refs.map((r) => r[i]))) : null }));
+
+  const prevMonth = a.compare === "none" ? null : a.compare === "year" ? shiftMonth(a.month, -12) : shiftMonth(a.month, -1);
+  const prevUpTo = prevMonth ? Math.min(a.windowDays, daysInMonth(prevMonth)) : 0;
+  const prevRows = prevMonth ? boughtIn(prevMonth, prevUpTo) : [];
+  const hasPrev = prevRows.length > 0;
+  const keyOf = (r: Cls) => r.categoryId ?? `__${r.category}`;
+  const cats = new Map<string, PurchaseCategoryV2>();
+  for (const r of cur) {
+    const c = cats.get(keyOf(r)) ?? { id: r.categoryId, name: r.category, total: 0, share: 0, count: 0, previous: 0, deltaPct: null, ids: [] };
+    c.total += r.amount; if (r.amount > 0) c.count += 1; if (r.id && c.ids.length < 100) c.ids.push(r.id);
+    cats.set(keyOf(r), c);
+  }
+  const prevBy = new Map<string, number>();
+  for (const r of prevRows) prevBy.set(keyOf(r), (prevBy.get(keyOf(r)) ?? 0) + r.amount);
+  const denom = bought > 0 ? bought : 1;
+  const categories = [...cats.entries()].map(([k, c]) => {
+    const prev = Math.max(0, prevBy.get(k) ?? 0);
+    return { ...c, total: round2(c.total), share: Math.round((c.total / denom) * 1000) / 1000, previous: round2(prev), deltaPct: hasPrev && prev > 0 ? Math.round(((c.total - prev) / prev) * 1000) / 1000 : null };
+  }).filter((c) => c.total > 0).sort((x, y) => y.total - x.total);
+
+  const carriedMap = new Map<string, CarriedCategoryV2>();
+  for (const r of carriedRows) {
+    const c = carriedMap.get(keyOf(r)) ?? { id: r.categoryId, name: r.category, total: 0, count: 0, oldInstallments: 0, previousMonthPurchases: 0, ids: [] };
+    c.total += r.amount; if (r.amount > 0) c.count += 1;
+    if (r.chartDay) c.previousMonthPurchases += r.amount; else c.oldInstallments += r.amount;
+    if (r.id && c.ids.length < 100) c.ids.push(r.id);
+    carriedMap.set(keyOf(r), c);
+  }
+  const carriedCategories = [...carriedMap.values()].map((c) => ({ ...c, total: round2(c.total), oldInstallments: round2(c.oldInstallments), previousMonthPurchases: round2(c.previousMonthPurchases) }))
+    .filter((c) => c.total > 0).sort((x, y) => y.total - x.total);
+
+  return {
+    bought, carried: sum(carriedRows), carriedOldInstallments: sum(old), carriedPreviousMonth: sum(prevMonthBuys),
+    boughtNextInvoice: sum(cur.filter((r) => r.month !== a.month)),
+    curve, categories, carriedCategories,
+    previousRange: hasPrev && prevMonth ? { start: `${prevMonth}-01`, end: `${prevMonth}-${String(prevUpTo).padStart(2, "0")}` } : null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Construção
 // ---------------------------------------------------------------------------
@@ -520,7 +605,7 @@ export function buildReportV2(input: V2Inputs): ReportV2 {
     : {
         consumption, classes: roundClasses(classes), debtPaid, refunds, habitual,
         income: { realized: realizedIncome, recurring: recurringIncome, extraordinary: round2(realizedIncome - recurringIncome), typical: typicalIncome, incomplete, expected: incomplete ? expectedIncome : null },
-        result, reconciliation: { gross, refunds, consumption }, headline: "", causes: [], cashBridge, debt: { paid: debtPaid, items: cls.debtItems.filter((d) => monthOf(d.date) === month && dayOfMonth(d.date) <= windowDays), unsplit: round2(cls.debtItems.filter((d) => !d.split && monthOf(d.date) === month && dayOfMonth(d.date) <= windowDays).reduce((a, d) => a + d.amount, 0)) }, balance: { available, asOf: snapshot ? today : null }, bridge, curve, curveProjection: null, windowDays,
+        result, reconciliation: { gross, refunds, consumption }, headline: "", causes: [], cashBridge, purchases: buildPurchases({ rows, lookahead: classifyLedger(input.lookaheadEntries ?? [], input.debtSplits, input.isStructuralCategory, month).rows, month, windowDays, refMonths, windowOf, compare: input.compare }), debt: { paid: debtPaid, items: cls.debtItems.filter((d) => monthOf(d.date) === month && dayOfMonth(d.date) <= windowDays), unsplit: round2(cls.debtItems.filter((d) => !d.split && monthOf(d.date) === month && dayOfMonth(d.date) <= windowDays).reduce((a, d) => a + d.amount, 0)) }, balance: { available, asOf: snapshot ? today : null }, bridge, curve, curveProjection: null, windowDays,
       };
 
   // ---- Comportamento ---------------------------------------------------------------------
