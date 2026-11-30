@@ -143,10 +143,17 @@ function financialQuery(task: FinancialQueryTaskV3, now: Date): FinancialReadSem
     ? canonicalPeriod(comparison.baseline.period, now)
     : null;
   const targetExpression = comparisonTargetPeriod(task, now);
+  // Conta sobre períodos: cada período vira UM total (sem série nem quebra temporal); a conta é do código.
+  const combine = task.combine && task.operation !== "compare" ? task.combine : null;
+  const groupBy = combine ? task.group_by.filter((d) => !["month", "day", "week", "quarter"].includes(d)) : [...task.group_by];
+  const operation = combine && !groupBy.length && ["value", "sum", "trend", "breakdown", "rank"].includes(task.operation)
+    ? "sum"
+    : coherentOperation(task.operation, groupBy);
   return {
     metric: task.metric,
-    operation: coherentOperation(task.operation, task.group_by) as FinancialQueryTaskV3["operation"],
-    group_by: [...task.group_by],
+    operation: operation as FinancialQueryTaskV3["operation"],
+    group_by: groupBy,
+    ...(combine ? { combine } : {}),
     filters: task.filters.map((filter) => ({
       field: filter.field as "category" | "merchant" | "card" | "account" | "payment_method",
       op: "eq" as const,

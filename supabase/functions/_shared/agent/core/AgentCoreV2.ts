@@ -62,6 +62,7 @@ import { executeDeterministicCapability } from "./DeterministicAnswers.ts";
 import { resolveV2DeterministicReadCapability } from "./V2DeterministicHumanGate.ts";
 import { resolveBrainAdvisory } from "./BrainAdvisoryBridge.ts";
 import { resolvePeriodExpressions } from "../../analytics/multiPeriodResolver.ts";
+import { splitWholeMonths } from "./PeriodCalculator.ts";
 import { alignTurnPeriods, sameWindowComparison } from "./SameWindowGuard.ts";
 import { groundComparisonTurn, scopeForSingleComparison } from "./IndependentTemporalOracle.ts";
 import { createTopicRepository, keywordsOf, type TopicRepository } from "./TopicRepository.ts";
@@ -1352,12 +1353,23 @@ async function executeContract(
     : sameWindow && hasExplicitComparisonRoles
       ? [{ ...multiPeriod.periods[0], from: sameWindow.from, to: sameWindow.to, label: "mesmos dias do mês anterior" }, ...multiPeriod.periods.slice(1)]
       : multiPeriod.periods;
+  // Conta sobre períodos (soma/média), decidida pelo interpretador. "Média por mês de agosto a outubro" dito como
+  // UM período vira os meses inteiros desse período: a média é a conta sobre os totais de cada mês.
+  const periodCombine = comparisonIntent ? null
+    : (contract.financial_read?.queries.find((query) => query.combine)?.combine ?? null);
+  const splitMonths = periodCombine === "average" && resolvedPeriodList.length === 1
+    ? splitWholeMonths(resolvedPeriodList[0])
+    : null;
+  const executionPeriods = splitMonths ?? resolvedPeriodList;
   // A resolved temporal relation is a grounding fact, not a second LLM
   // interpretation. Keep the legacy contract temporal proof in sync with the
   // exact pair the deterministic engine will use. Never change entity/metric.
   const groundedTurn = requestedMonthComparison
     ? groundComparisonTurn(contract, requestedMonthComparison)
-    : contract;
+    : splitMonths
+      // As janelas executadas passam a ser os meses; o contrato registra exatamente essas janelas.
+      ? { ...contract, focus: { ...contract.focus, period_expressions: splitMonths.map((m) => `${m.from}..${m.to}`) } }
+      : contract;
   const acts = dialogueActsFromContract(contract) as DialogueActLabel[];
   const constraints = constraintsFromContract(contract, canonical);
   const state = ctx.session_id ? await getState(sb, ctx.session_id).catch(() => null) : null;
@@ -1378,8 +1390,9 @@ async function executeContract(
       label: basePeriod.label,
     },
     comparison_period: resolvedComparisonPeriod,
-    periods: resolvedPeriodList.length >= 2 ? resolvedPeriodList : null,
+    periods: executionPeriods.length >= 2 ? executionPeriods : null,
     comparison_intent: comparisonIntent,
+    combine: periodCombine,
     previous_query: contract.inherit_focus ? (memory?.conversation_summary ?? null) : null,
     topic_state: state?.semantic_topic_state ?? null,
     max_queries: contractQueryCount,

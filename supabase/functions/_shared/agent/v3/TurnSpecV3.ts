@@ -84,7 +84,15 @@ export type FinancialQueryTaskV3 = {
   comparison: ComparisonSpecV3 | null;
   /** Quebra pedida que o modelo de dados não tem (ex.: hora do dia). Nunca vira outra dimensão em silêncio. */
   unavailable_dimension?: string | null;
+  /**
+   * Conta pedida SOBRE os períodos ("somando agosto, setembro e outubro" = sum; "média por mês de agosto a
+   * outubro" = average). O código executa cada período e faz a conta; o modelo nunca calcula.
+   */
+  combine?: PeriodCombineV3 | null;
 };
+
+export const PERIOD_COMBINE_V3 = ["sum", "average"] as const;
+export type PeriodCombineV3 = typeof PERIOD_COMBINE_V3[number];
 
 export type GoalQueryTaskV3 = {
   kind: "goal_query";
@@ -221,6 +229,8 @@ export function validateTurnSpecV3(turn: TurnSpecV3): TurnSpecValidationV3 {
         }
         if (task.operation === "compare" && !task.comparison) errors.push(`task_${index}_comparison_required`);
         if (task.operation !== "compare" && task.comparison) errors.push(`task_${index}_comparison_not_allowed`);
+        if (task.combine != null && !(PERIOD_COMBINE_V3 as readonly string[]).includes(task.combine)) errors.push(`task_${index}_combine_invalid`);
+        if (task.combine != null && task.operation === "compare") errors.push(`task_${index}_combine_with_compare`);
         if (task.comparison?.baseline.kind === "mean_previous_complete_months") {
           const months = task.comparison.baseline.months;
           if (!Number.isInteger(months) || months < 2 || months > 24) errors.push(`task_${index}_comparison_window_invalid`);
