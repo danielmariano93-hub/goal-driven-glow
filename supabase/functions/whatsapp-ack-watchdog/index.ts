@@ -1,5 +1,6 @@
 // Watchdog: recover stuck leases, reconcile real WhatsApp ACKs and
 // dead-letter old messages.
+import { isStuckOutbound } from "./stuck.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { corsHeaders, json } from "../_shared/cors.ts";
 import { httpContext, recordIncident } from "../_shared/http.ts";
@@ -72,15 +73,18 @@ Deno.serve(async (req) => {
   const recoveredCount = Number(recovered ?? 0);
 
   const cutoff = new Date(Date.now() - 30 * 60_000).toISOString();
-  const { data: stuck } = await supabase
+  const { data: stuckCandidates } = await supabase
     .from("outbound_messages")
-    .select("id, attempts")
+    .select("id, attempts, status, next_attempt_at, updated_at")
     .in("status", ["queued", "processing"])
     .lt("updated_at", cutoff)
     .limit(50);
+  // Mensagem agendada para o futuro não está travada: o watchdog nunca antecipa o envio
+  // (caso real: mensagens marcadas para 10:00 saíram às 09:21).
+  const stuck = (stuckCandidates ?? []).filter((m) => isStuckOutbound(m as any, new Date()));
 
   const results: Array<{ id: string; action: string }> = [];
-  for (const m of stuck ?? []) {
+  for (const m of stuck) {
     const attempts = (m.attempts as number) ?? 0;
     if (attempts >= 6) {
       await supabase.from("outbound_messages").update({ status: "dead" }).eq("id", m.id);
