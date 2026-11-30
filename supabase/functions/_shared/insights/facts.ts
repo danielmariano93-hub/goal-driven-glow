@@ -4,13 +4,16 @@
 //  - supabase/functions/_shared/agent/tools.ts (get_spending_highlights)
 // Pure functions only — no I/O — so it can be reused across contexts.
 // deno-lint-ignore-file no-explicit-any
-import { isRealMonthlyMovement, type TransactionRow } from "../engine/facts.ts";
+import { buildCarriedInstallmentIds, isRealMonthlyMovement, type TransactionRow } from "../engine/facts.ts";
+import { classifyFlexibility } from "../finance-core/costStructure.ts";
 
 export interface BehavioralSignals {
   month: string;
   top_expense_category: string | null;
   top_expense_category_pct: number;
-  category_growth: { name: string; growth_pct: number } | null;
+  /** Mesmos dias do mês anterior; sem parcelas de compras antigas e sem contas fixas (aluguel, luz...).
+   *  `current`/`previous` são os valores que o texto do insight cita: uma conta só para escolher e para narrar. */
+  category_growth: { name: string; growth_pct: number; current: number; previous: number } | null;
   weekday_hotspot: { weekday: number; label: string; pct: number } | null;
   merchant_repeat: { name: string; occurrences: number; total: number } | null;
   days_without_entry: number;
@@ -51,6 +54,11 @@ export function computeBehavioralSignals(
   let totalExpense = 0;
   const byCategoryCurrent = new Map<string, number>();
   const byCategoryPrev = new Map<string, number>();
+  // Crescimento de categoria: mesmos dias corridos do mês anterior, sem parcelas de compras antigas.
+  const growthCurrent = new Map<string, number>();
+  const growthPrev = new Map<string, number>();
+  const todayDay = Number(`${ym}-${String(today.getDate()).padStart(2, "0")}`.slice(8, 10));
+  const carriedIds = buildCarriedInstallmentIds(txs as any);
   const byWeekday = new Map<number, number>();
   const byMerchant = new Map<string, { count: number; total: number }>();
   let lastEntry: string | null = null;
@@ -62,6 +70,11 @@ export function computeBehavioralSignals(
 
     if (t.type === "expense") {
       const cat = t.category_id ? (categoryNames.get(t.category_id) ?? "Sem categoria") : "Sem categoria";
+      const carried = carriedIds.has(String(t.id));
+      if (t.occurred_at.startsWith(ym) && !carried) growthCurrent.set(cat, (growthCurrent.get(cat) ?? 0) + amt);
+      if (t.occurred_at.startsWith(prevYm) && !carried && Number(t.occurred_at.slice(8, 10)) <= todayDay) {
+        growthPrev.set(cat, (growthPrev.get(cat) ?? 0) + amt);
+      }
       if (t.occurred_at.startsWith(ym)) {
         totalExpense += amt;
         byCategoryCurrent.set(cat, (byCategoryCurrent.get(cat) ?? 0) + amt);
@@ -91,15 +104,17 @@ export function computeBehavioralSignals(
   }
   const topPct = totalExpense > 0 && topCat ? Math.round((topCatValue / totalExpense) * 100) : 0;
 
-  // Categoria que mais cresceu (>= 30% e valor >= R$ 50)
+  // Categoria que mais cresceu (>= 30% e valor >= R$ 50), contra os mesmos dias do mês anterior.
+  // Contas fixas (moradia, luz, internet...) ficam fora: duas contas caindo no mesmo mês não é hábito.
   let growth: BehavioralSignals["category_growth"] = null;
-  for (const [name, cur] of byCategoryCurrent) {
-    if (name === "Sem categoria") continue;
-    const prev = byCategoryPrev.get(name) ?? 0;
+  for (const [name, rawCur] of growthCurrent) {
+    if (name === "Sem categoria" || classifyFlexibility(name) === "estrutural") continue;
+    const cur = Math.round(rawCur * 100) / 100;
+    const prev = Math.round((growthPrev.get(name) ?? 0) * 100) / 100;
     if (prev < 30 || cur < 50) continue;
     const pct = Math.round(((cur - prev) / prev) * 100);
     if (pct >= 30 && (!growth || pct > growth.growth_pct)) {
-      growth = { name, growth_pct: pct };
+      growth = { name, growth_pct: pct, current: cur, previous: prev };
     }
   }
 
