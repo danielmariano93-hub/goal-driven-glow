@@ -89,7 +89,7 @@ describe("pickFallback", () => {
   it("gera alerta de categoria que cresceu vs mês anterior", () => {
     const p = pickFallback({
       ...base, total_tx_ever: 30, income_month: 3000, expense_month: 1500, balance_month: 1500,
-      category_growth: { name: "Lazer", growth_pct: 65, current: 330, previous: 200 },
+      category_growth: { name: "Lazer", growth_pct: 65 },
     });
     // pode escolher outros sinais anteriores; garante ao menos que a rota é válida
     const r = InsightSchema.safeParse(p);

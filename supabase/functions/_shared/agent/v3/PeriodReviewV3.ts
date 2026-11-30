@@ -33,6 +33,9 @@ export type PeriodReviewInput = {
   savings_goals: Array<{ name: string; remaining: number }>;
   /** O período pedido começou hoje e o balanço passou para o anterior completo do mesmo tipo. */
   rolled_back_from?: "week" | "month" | null;
+  /** Saídas que não são consumo, mas tiraram dinheiro da conta no período. */
+  debt_paid?: number;
+  invested?: number;
 };
 
 export type CategoryNote = {
@@ -281,7 +284,10 @@ export function buildPeriodReview(input: PeriodReviewInput): PeriodReviewResult 
   const ongoing = isOngoing(input.period, input.today);
   const expense = round2(input.expense.total);
   const income = round2(input.income.total);
-  const result = round2(income - expense);
+  const debtPaid = round2(Math.max(0, input.debt_paid ?? 0));
+  const invested = round2(Math.max(0, input.invested ?? 0));
+  // "Sobrou" é o que de fato ficou: entradas − gastos − dívidas pagas − o que foi guardado.
+  const result = round2(income - expense - debtPaid - invested);
   const extra = extraordinaryIncome(input);
   const notes = annotateCategories({
     categories: input.expense.categories,
@@ -336,6 +342,8 @@ export function buildPeriodReview(input: PeriodReviewInput): PeriodReviewResult 
   const money1: string[] = [`*Entradas:* ${money(income)}`];
   if (extra.length) money1.push(`↳ ${money(extra[0].value)} de ${extra[0].name}, fora do seu normal`);
   money1.push(`*Gastos:* ${money(expense)}`);
+  if (debtPaid > 0) money1.push(`*Dívidas pagas:* ${money(debtPaid)}`);
+  if (invested > 0) money1.push(`*Guardado:* ${money(invested)}`);
   money1.push(result >= 0 ? `*Sobrou:* ${money(result)}` : `*Faltou:* ${money(Math.abs(result))}`);
   sections.push(money1.join("\n"));
   if (notes.length) sections.push(["*Onde mais foi*", ...notes.map(categoryLine)].join("\n"));
@@ -363,6 +371,8 @@ export function buildPeriodReview(input: PeriodReviewInput): PeriodReviewResult 
     period: { from: input.period.from, to: ongoing ? input.today : input.period.to, ongoing },
     income_total: income,
     expense_total: expense,
+    debt_paid: debtPaid,
+    invested,
     result,
     extraordinary_income: extra,
     top_categories: notes,
@@ -420,10 +430,13 @@ export async function executePeriodReview(args: {
   const comparison = comparisonPeriodFor(args.period, args.today);
   const baseline = baselineMonthsWindow(args.period, 3);
   const report = { view: "breakdown", group_by: "category", limit: 20 };
+  // Semana e recortes livres: compra no cartão conta no dia da compra (como a aba Gastos). Mês segue a
+  // competência do relatório mensal.
+  const basis = monthLabel(args.period) ? {} : { date_basis: "purchase" };
   const [expense, income, previous, incomeBase, snapshot, goals] = await Promise.all([
-    run("analyze_spending", { ...report, from: args.period.from, to, metric: "expense" }),
+    run("analyze_spending", { ...report, ...basis, from: args.period.from, to, metric: "expense" }),
     run("analyze_spending", { ...report, from: args.period.from, to, metric: "income" }),
-    run("analyze_spending", { ...report, from: comparison.from, to: comparison.to, metric: "expense" }),
+    run("analyze_spending", { ...report, ...basis, from: comparison.from, to: comparison.to, metric: "expense" }),
     run("analyze_spending", { ...report, from: baseline.from, to: baseline.to, metric: "income" }),
     ongoing ? run("get_financial_snapshot", {}) : Promise.resolve({ ok: false, result: null }),
     run("get_goals_overview", {}),
@@ -442,6 +455,8 @@ export async function executePeriodReview(args: {
     period: args.period,
     rolled_back_from: chosen.rolled_back_from,
     expense: { total: Number(expense.result?.total_metric ?? 0), categories: amounts(expense.result) },
+    debt_paid: Number(expense.result?.outflows?.debt_payments?.total ?? 0),
+    invested: Number(expense.result?.outflows?.investments?.total ?? 0),
     income: { total: Number(income.result?.total_metric ?? 0), categories: amounts(income.result) },
     comparison: previous.ok
       ? { period: comparison, total: Number(previous.result?.total_metric ?? 0), categories: amounts(previous.result) }
