@@ -7,7 +7,7 @@
 
 import { resolvePeriodPt, type ResolvedPeriod } from "../../analytics/periodResolver.ts";
 import { canonicalPeriodExpression, resolveExplicitPeriodPt } from "../../analytics/explicitPeriodResolver.ts";
-import { resolveTimeSpecAt } from "../../time/TimeSpec.ts";
+import { resolveTimeSpecAt, windowContradictsText } from "../../time/TimeSpec.ts";
 import type { PeriodExpressionV3, SemanticTaskV3, TurnSpecV3 } from "./TurnSpecV3.ts";
 
 export type GroundedPeriodV3 = {
@@ -74,7 +74,10 @@ export function resolvePeriodExpressionV3(
   const raw = String(expression?.value ?? "").trim();
   if (!raw) return null;
   // Caminho principal: escolha fechada do modelo, calculada por código. O texto só vale se o spec não existir ou não resolver.
-  const fromSpec = resolveTimeSpecAt(expression?.spec ?? null, now);
+  const specWindow = resolveTimeSpecAt(expression?.spec ?? null, now);
+  // Um spec cuja janela não toca o mês que a pessoa NOMEOU é descartado (cai na gramática literal ou em
+  // esclarecimento). Nunca executa outro mês em silêncio.
+  const fromSpec = specWindow && !windowContradictsText(specWindow, `${raw} ${expression?.source_span ?? ""}`) ? specWindow : null;
   if (fromSpec) {
     return {
       version: "nino_grounded_period.v1",

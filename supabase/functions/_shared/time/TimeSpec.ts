@@ -71,11 +71,68 @@ function monthWindow(key: string, todayIso: string, extent: TimeSpecExtent, spec
 }
 
 /**
+ * Campos que cada tipo de janela LÊ. Um campo preenchido que o tipo não lê é uma intenção que seria descartada
+ * em silêncio ("do dia 1 ao 15 de outubro" virando novembro). Nesses casos o spec é rejeitado e o chamador pede
+ * esclarecimento, em vez de executar outra janela.
+ */
+const CONSUMED_FIELDS: Record<TimeSpecKind, ReadonlyArray<keyof TimeSpec>> = {
+  today: [],
+  yesterday: [],
+  calendar_month: ["offset", "extent"],
+  same_days_previous_month: ["extent"],
+  named_month: ["month", "year", "extent"],
+  rolling_days: ["days"],
+  previous_rolling_days: ["days"],
+  day_range: ["from_day", "to_day", "offset", "month", "year"],
+  since_day: ["from_day", "days", "offset", "month", "year"],
+  week: ["offset"],
+  year: ["offset", "extent"],
+  explicit_range: ["from", "to"],
+};
+const SPEC_FIELDS = ["offset", "extent", "month", "year", "days", "from_day", "to_day", "from", "to"] as const;
+
+/** Campos preenchidos que o tipo ignoraria. `offset: 0` e `extent` são neutros (não mudam a janela) e passam. */
+export function unconsumedFields(spec: TimeSpec): string[] {
+  const used = CONSUMED_FIELDS[spec.kind] ?? [];
+  return SPEC_FIELDS.filter((field) => {
+    const value = spec[field];
+    if (value == null || used.includes(field)) return false;
+    if (field === "offset" && value === 0) return false;
+    if (field === "extent") return false;
+    return true;
+  });
+}
+
+/**
+ * Mês ("AAAA-MM") de day_range/since_day: `month` (+ `year`, com o mesmo ano inferido de named_month) quando a
+ * pessoa nomeou o mês, senão `offset` (0 = este mês). Mês nomeado e offset discordantes = null.
+ */
+function monthOf(spec: TimeSpec, todayIso: string): string | null {
+  const offset = int(spec.offset);
+  const m = int(spec.month);
+  if (m == null) {
+    if (spec.year != null) return null;
+    const off = offset ?? 0;
+    if (off > 0 || off < -60) return null;
+    return monthKeyOffset(todayIso, off);
+  }
+  if (m < 1 || m > 12) return null;
+  const [ty, tm] = todayIso.split("-").map(Number);
+  const y = int(spec.year) ?? (m > tm ? ty - 1 : ty);
+  if (y < 2000 || y > ty + 1) return null;
+  const key = `${y}-${pad(m)}`;
+  if (key > todayIso.slice(0, 7)) return null;
+  if (offset != null && offset !== 0 && monthKeyOffset(todayIso, offset) !== key) return null;
+  return key;
+}
+
+/**
  * Resolve um TimeSpec em datas, dado o dia civil de hoje. Devolve `null` quando o spec é inválido ou incoerente
  * (o chamador cai no caminho legado ou pede esclarecimento; nunca inventa janela).
  */
 export function resolveTimeSpec(spec: TimeSpec | null | undefined, todayIso: string): ResolvedPeriod | null {
   if (!spec || !validIso(todayIso)) return null;
+  if (unconsumedFields(spec).length) return null;
   const offset = int(spec.offset);
   const extent = spec.extent;
   switch (spec.kind) {
@@ -118,22 +175,26 @@ export function resolveTimeSpec(spec: TimeSpec | null | undefined, todayIso: str
     }
     case "day_range": {
       const a = int(spec.from_day), b = int(spec.to_day);
-      const off = offset ?? 0;
-      if (!a || !b || a < 1 || b < a || b > 31 || off > 0 || off < -60) return null;
-      const key = monthKeyOffset(todayIso, off);
+      if (!a || !b || a < 1 || b < a || b > 31) return null;
+      const key = monthOf(spec, todayIso);
+      if (!key) return null;
       const last = daysInMonth(key);
       if (a > last) return null;
       const from = `${key}-${pad(a)}`;
       const to = `${key}-${pad(Math.min(b, last))}`;
       if (from > todayIso) return null;
-      return out(from, to > todayIso ? todayIso : to, `${dmy(from)} a ${dmy(to > todayIso ? todayIso : to)}`, "range", spec, to <= todayIso);
+      const end = to > todayIso ? todayIso : to;
+      return out(from, end, `${dmy(from)} a ${dmy(end)}`, "range", spec, to <= todayIso);
     }
     case "since_day": {
+      // "desde o dia 5" (mês corrente) ou "desde o dia 20 de outubro" (month/year): sempre até hoje.
       const d = int(spec.from_day) ?? int(spec.days);
-      const dom = Number(todayIso.slice(8, 10));
-      if (!d || d < 1 || d > dom) return null;
-      const from = `${todayIso.slice(0, 7)}-${pad(d)}`;
-      return out(from, todayIso, `dia ${d} até hoje`, "range", spec, false);
+      const key = monthOf(spec, todayIso);
+      if (!d || !key || d < 1 || d > daysInMonth(key)) return null;
+      const from = `${key}-${pad(d)}`;
+      if (from > todayIso) return null;
+      const isCurrent = key === todayIso.slice(0, 7);
+      return out(from, todayIso, isCurrent ? `dia ${d} até hoje` : `${dmy(from)} até hoje`, "range", spec, false);
     }
     case "week": {
       const off = offset ?? 0;
@@ -157,6 +218,32 @@ export function resolveTimeSpec(spec: TimeSpec | null | undefined, todayIso: str
     }
     default: return null;
   }
+}
+
+const fold = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const FOLDED_MONTHS = MONTH_NAMES.map(fold);
+
+/** Meses (1-12) citados por nome no texto da pessoa ("de outubro", "em março"). */
+export function monthsNamedIn(text: string | null | undefined): number[] {
+  const words = fold(String(text ?? "")).split(/[^a-z]+/);
+  return FOLDED_MONTHS.flatMap((name, i) => (words.includes(name) ? [i + 1] : []));
+}
+
+/**
+ * Trava de coerência entre a escolha do modelo e as palavras da pessoa: se o texto nomeia meses e a janela
+ * calculada não toca nenhum deles, a janela está errada ("1 a 15 de outubro" resolvido em novembro).
+ */
+export function windowContradictsText(window: { from: string; to: string }, text: string | null | undefined): boolean {
+  const named = monthsNamedIn(text);
+  if (!named.length) return false;
+  const touched = new Set<number>();
+  let key = window.from.slice(0, 7);
+  for (let guard = 0; key <= window.to.slice(0, 7) && guard < 400; guard++) {
+    touched.add(Number(key.slice(5, 7)));
+    const [y, m] = key.split("-").map(Number);
+    key = m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`;
+  }
+  return !named.some((m) => touched.has(m));
 }
 
 /** Conveniência: usa o relógio civil de São Paulo. */
