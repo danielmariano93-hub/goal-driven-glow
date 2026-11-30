@@ -179,7 +179,7 @@ export function candidates(f: InsightFacts): InsightPayload[] {
     list.push({
       type: "alert",
       title: `${f.category_growth.name} cresceu ${f.category_growth.growth_pct}%`,
-      body: `Comparado ao mês passado, ${f.category_growth.name} disparou ${f.category_growth.growth_pct}%. Vale entender o que puxou.`,
+      body: `Comparado aos mesmos dias do mês passado, ${f.category_growth.name} disparou ${f.category_growth.growth_pct}%. Vale entender o que puxou.`,
       cta_label: "Ver relatório",
       cta_route: "/app/relatorios",
       model: "fallback",

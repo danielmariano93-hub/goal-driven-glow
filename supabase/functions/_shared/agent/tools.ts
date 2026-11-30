@@ -172,7 +172,7 @@ export async function list_recent_transactions(ctx: ToolContext, args: { limit?:
   return { ok: true, result: data ?? [] };
 }
 
-const SPENDING_REPORT_COLUMNS = "id,account_id,category_id,type,status,amount,occurred_at,description,transfer_group_id,payment_method,credit_card_id,settles_card_id,movement_kind,refund_of_transaction_id,competence_date,economic_competence_date,installment_anticipated";
+const SPENDING_REPORT_COLUMNS = "id,account_id,category_id,type,status,amount,occurred_at,description,transfer_group_id,payment_method,credit_card_id,settles_card_id,movement_kind,refund_of_transaction_id,competence_date,economic_competence_date,installment_anticipated,purchase_date";
 
 export async function analyze_spending(ctx: ToolContext, args: {
   days?: number;
@@ -188,6 +188,9 @@ export async function analyze_spending(ctx: ToolContext, args: {
   account?: string;
   /** Grounded set from ConversationReferenceStore; never inferred here. */
   category_scope?: string[];
+  /** "competence" (padrão): compra no cartão conta na fatura. "purchase": conta no dia da compra
+   *  (balanço de semana/período curto, igual à aba Gastos do relatório). */
+  date_basis?: "competence" | "purchase";
 }): Promise<ToolResult> {
   const iso = /^\d{4}-\d{2}-\d{2}$/;
   const to = iso.test(args?.to ?? "") ? args.to! : todaySaoPaulo();
@@ -254,9 +257,21 @@ export async function analyze_spending(ctx: ToolContext, args: {
   let totalIncome = 0;
   let metricRows = 0;
 
+  const purchaseBasis = args?.date_basis === "purchase";
+  const isCardRow = (row: any) => Boolean(row.credit_card_id) || String(row.payment_method ?? "") === "credit_card";
+  // Saídas reais que não são consumo: parcelas de dívida e aplicações (aparecem à parte no balanço).
+  const outflows = { debt_payments: { total: 0, count: 0 }, investments: { total: 0, count: 0 } };
   for (const row of rows) {
-    const competence = reportingCompetenceDate(row as any);
+    const competence = purchaseBasis && isCardRow(row)
+      ? String(row.purchase_date ?? row.occurred_at ?? "").slice(0, 10)
+      : reportingCompetenceDate(row as any);
     if (competence < from || competence > to) continue;
+    if (metric === "expense" && row.type === "expense" && !row.transfer_group_id && !row.settles_card_id
+      && !categoryFilterId && !cardFilter && !accountFilter) {
+      const kind = String(row.movement_kind ?? "");
+      if (kind === "debt_payment" || kind === "loan_payment") { outflows.debt_payments.total += Number(row.amount || 0); outflows.debt_payments.count += 1; }
+      if (kind === "investment_application") { outflows.investments.total += Number(row.amount || 0); outflows.investments.count += 1; }
+    }
     const expenseAmount = behavioralMetricAmount(row as any, "expense");
     const incomeAmount = behavioralMetricAmount(row as any, "income");
     const effectiveCategory = effectiveCategoryId(row as any, refundAttribution);
@@ -326,6 +341,11 @@ export async function analyze_spending(ctx: ToolContext, args: {
       },
       total_metric: Math.round(totalMetric * 100) / 100,
       transactions_count: metricRows,
+      date_basis: purchaseBasis ? "purchase" : "competence",
+      outflows: metric === "expense" ? {
+        debt_payments: { total: Math.round(outflows.debt_payments.total * 100) / 100, count: outflows.debt_payments.count },
+        investments: { total: Math.round(outflows.investments.total * 100) / 100, count: outflows.investments.count },
+      } : null,
       categories: categoriesRank,
       breakdown,
       top: breakdown.slice(0, limit),
