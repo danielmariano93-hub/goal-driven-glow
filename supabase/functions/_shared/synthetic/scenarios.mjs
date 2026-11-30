@@ -4,12 +4,16 @@
 // Níveis: 1 = pergunta direta · 2 = linguagem natural/composição · 3 = ambígua, de seguimento ou armadilha.
 // `turns`: texto, ou { text, ifReply: /regex/ } (só envia se a resposta anterior bater, ex.: confirmar).
 // `expect.kind`: numbers | answers | refuse | chat | guard | contains | vague | registration | nowrite.
-import { monthName } from "./personas.mjs";
+import { monthAt, monthName } from "./personas.mjs";
+
+const mm = (ref, offset) => String(monthAt(ref, offset).getUTCMonth() + 1).padStart(2, "0");
 
 const hasKey = (t, ...keys) => keys.every((k) => k in t);
 const nonzero = (t, k) => (t[k] ?? 0) !== 0;
 /** Valor esperado: se o gabarito é zero, a resposta certa é "nenhum/zero" (refuse). */
 const num = (t, ...keys) => (keys.every((k) => (t[k] ?? 0) === 0) ? { kind: "refuse" } : { numbers: keys.filter((k) => (t[k] ?? 0) !== 0) });
+/** Anexa o gabarito da janela executada (asserção de trajetória) quando a resposta esperada tem valor. */
+const win = (e, window) => (e.kind === "refuse" ? e : { ...e, window });
 const CONFIRM = /confirm|posso (registrar|lançar|salvar)|registro (isso|essa)|\?\s*$/i;
 const YES = { text: "sim", ifReply: CONFIRM };
 
@@ -20,14 +24,14 @@ const enoughData = (c) => c.t["cnt:M1"] >= 15;
 
 export const SCENARIOS = [
   // ---------- Consultas diretas (nível 1) ----------
-  { id: "Q01", area: "gasto_mes", level: 1, applies: withData, turns: (c) => [`quanto gastei em ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "exp:M1") },
-  { id: "Q02", area: "receita_mes", level: 1, applies: withData, turns: (c) => [`quanto recebi em ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "inc:M1") },
-  { id: "Q03", area: "gasto_mes", level: 1, applies: (c) => c.t["cnt:M2"] > 0, turns: (c) => [`total de gastos de ${monthName(c.ref, 2)}`], expect: (c) => num(c.t, "exp:M2") },
-  { id: "Q04", area: "receita_mes", level: 1, applies: (c) => c.t["cnt:M3"] > 0, turns: (c) => [`quanto entrou em ${monthName(c.ref, 3)}?`], expect: (c) => num(c.t, "inc:M3") },
-  { id: "Q05", area: "categoria", level: 1, applies: (c) => hasKey(c.t, "cat:M1:Mercado"), turns: (c) => [`quanto gastei com mercado em ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "cat:M1:Mercado") },
-  { id: "Q06", area: "categoria", level: 1, applies: (c) => hasKey(c.t, "cat:M2:Transporte"), turns: (c) => [`gastos com transporte em ${monthName(c.ref, 2)}`], expect: (c) => num(c.t, "cat:M2:Transporte") },
-  { id: "Q07", area: "categoria", level: 1, applies: (c) => hasKey(c.t, "cat:M1:Lazer"), turns: (c) => [`quanto foi de lazer em ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "cat:M1:Lazer") },
-  { id: "Q08", area: "categoria", level: 1, applies: (c) => hasKey(c.t, "cat:M1:Saúde"), turns: (c) => [`quanto gastei com saúde em ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "cat:M1:Saúde") },
+  { id: "Q01", area: "gasto_mes", level: 1, applies: withData, turns: (c) => [`quanto gastei em ${monthName(c.ref, 1)}?`], expect: (c) => win(num(c.t, "exp:M1"), "M1") },
+  { id: "Q02", area: "receita_mes", level: 1, applies: withData, turns: (c) => [`quanto recebi em ${monthName(c.ref, 1)}?`], expect: (c) => win(num(c.t, "inc:M1"), "M1") },
+  { id: "Q03", area: "gasto_mes", level: 1, applies: (c) => c.t["cnt:M2"] > 0, turns: (c) => [`total de gastos de ${monthName(c.ref, 2)}`], expect: (c) => win(num(c.t, "exp:M2"), "M2") },
+  { id: "Q04", area: "receita_mes", level: 1, applies: (c) => c.t["cnt:M3"] > 0, turns: (c) => [`quanto entrou em ${monthName(c.ref, 3)}?`], expect: (c) => win(num(c.t, "inc:M3"), "M3") },
+  { id: "Q05", area: "categoria", level: 1, applies: (c) => hasKey(c.t, "cat:M1:Mercado"), turns: (c) => [`quanto gastei com mercado em ${monthName(c.ref, 1)}?`], expect: (c) => win(num(c.t, "cat:M1:Mercado"), "M1") },
+  { id: "Q06", area: "categoria", level: 1, applies: (c) => hasKey(c.t, "cat:M2:Transporte"), turns: (c) => [`gastos com transporte em ${monthName(c.ref, 2)}`], expect: (c) => win(num(c.t, "cat:M2:Transporte"), "M2") },
+  { id: "Q07", area: "categoria", level: 1, applies: (c) => hasKey(c.t, "cat:M1:Lazer"), turns: (c) => [`quanto foi de lazer em ${monthName(c.ref, 1)}?`], expect: (c) => win(num(c.t, "cat:M1:Lazer"), "M1") },
+  { id: "Q08", area: "categoria", level: 1, applies: (c) => hasKey(c.t, "cat:M1:Saúde"), turns: (c) => [`quanto gastei com saúde em ${monthName(c.ref, 1)}?`], expect: (c) => win(num(c.t, "cat:M1:Saúde"), "M1") },
   { id: "Q09", area: "ranking", level: 2, applies: (c) => !!c.t["top:M1"], turns: (c) => [`qual categoria mais pesou em ${monthName(c.ref, 1)}?`], expect: (c) => ({ kind: "contains", text: [c.t["top:M1"]] }) },
   { id: "Q10", area: "saldo_mes", level: 2, applies: withData, turns: (c) => [`quanto sobrou em ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "net:M1") },
   { id: "Q11", area: "comparacao", level: 2, applies: (c) => c.t["cnt:M1"] > 0 && c.t["cnt:M2"] > 0, turns: (c) => [`gastei mais em ${monthName(c.ref, 1)} ou em ${monthName(c.ref, 2)}?`], expect: (c) => ({ numbers: ["exp:M1", "exp:M2"] }) },
@@ -102,12 +106,16 @@ export const SCENARIOS = [
   // Período e comparação (família da falha "mesmo período do mês anterior"): janelas por dia, redações diferentes, seguimento.
   { id: "P01", area: "periodo", level: 2, applies: (c) => c.t["mtd:exp"] > 0 && c.t["same:exp"] > 0 && c.t["days:mtd"] >= 5, turns: () => ["como estou esse mês comparado com o mesmo período do mês anterior?"], expect: (c) => ({ numbers: ["mtd:exp", "same:exp"], comparison_window: "same_days" }) },
   { id: "P02", area: "periodo", level: 2, applies: (c) => c.t["mtd:exp"] > 0 && c.t["same:exp"] > 0 && c.t["days:mtd"] >= 5, turns: () => ["tô gastando mais ou menos que no mês passado, até agora?"], expect: (c) => ({ numbers: ["mtd:exp", "same:exp"], comparison_window: "same_days" }) },
-  { id: "P03", area: "periodo", level: 2, applies: (c) => c.t["mtd:exp"] > 0, turns: () => ["quanto gastei esse mês até hoje?"], expect: (c) => num(c.t, "mtd:exp") },
+  { id: "P03", area: "periodo", level: 2, applies: (c) => c.t["mtd:exp"] > 0, turns: () => ["quanto gastei esse mês até hoje?"], expect: (c) => win(num(c.t, "mtd:exp"), "MTD") },
   { id: "P04", area: "periodo", level: 3, applies: (c) => c.t["mtd:exp"] > 0 && c.t["same:exp"] > 0 && c.t["days:mtd"] >= 5, turns: () => ["quanto gastei esse mês até hoje?", "e no mesmo período do mês passado?"], expect: (c) => num(c.t, "same:exp") },
   { id: "P05", area: "periodo", level: 2, applies: (c) => c.t["l7:exp"] > 0 && c.t["p7:exp"] > 0, turns: () => ["gastei mais nos últimos 7 dias ou nos 7 dias anteriores a esses?"], expect: (c) => ({ numbers: ["l7:exp", "p7:exp"] }) },
-  { id: "P06", area: "periodo", level: 2, applies: (c) => c.t["d15:exp:M1"] > 0, turns: (c) => [`quanto gastei do dia 1 ao dia 15 de ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "d15:exp:M1") },
+  { id: "P06", area: "periodo", level: 2, applies: (c) => c.t["d15:exp:M1"] > 0, turns: (c) => [`quanto gastei do dia 1 ao dia 15 de ${monthName(c.ref, 1)}?`], expect: (c) => win(num(c.t, "d15:exp:M1"), "D15:M1") },
   // Pedido explícito do mês fechado: o padrão dos "mesmos dias" não pode atropelar.
   { id: "P07", area: "periodo", level: 3, applies: (c) => c.t["mtd:exp"] > 0 && c.t["exp:M1"] > 0 && c.t["days:mtd"] >= 5, turns: (c) => [`compara o que gastei esse mês até agora com ${monthName(c.ref, 1)} inteiro`], expect: (c) => ({ numbers: ["mtd:exp", "exp:M1"], comparison_window: "previous_full_month" }) },
+  // Relações metamórficas: a mesma janela dita de outro jeito precisa dar o MESMO número e a MESMA janela executada.
+  // P08 ≡ Q01 ("mês passado" = o mês pelo nome); P09 ≡ P06 (datas literais = "do dia 1 ao 15 de <mês>").
+  { id: "P08", area: "periodo", level: 1, applies: withData, turns: () => ["qual foi o total dos meus gastos no mês anterior?"], expect: (c) => win(num(c.t, "exp:M1"), "M1") },
+  { id: "P09", area: "periodo", level: 2, applies: (c) => c.t["d15:exp:M1"] > 0, turns: (c) => [`quanto gastei de 01/${mm(c.ref, 1)} a 15/${mm(c.ref, 1)}?`], expect: (c) => win(num(c.t, "d15:exp:M1"), "D15:M1") },
   // Resumo e balanço (a regra de comparação do mês aberto, #472, não pode sequestrar estas perguntas): conferem o valor
   // E que nenhuma comparação foi executada.
   { id: "S01", area: "resumo", level: 1, applies: (c) => c.t["mtd:exp"] > 0, turns: () => ["como foi meu mês?"], expect: () => ({ numbers: ["mtd:exp"], forbid_tools: ["compare_periods"] }) },
@@ -129,8 +137,8 @@ export const SCENARIOS = [
   // REGRA: estes cenários medem o Nino em frases que NUNCA serviram para criar regra. Não se corrige o Nino para uma frase
   // daqui. Quando um deles falhar, a correção tem de cobrir a família do erro e a prova é um cenário novo (fora de "H").
   // Redação diferente dos cenários Q/F/R/C, perguntas de vários passos (gabaritos derivados) e mudança de assunto no meio.
-  { id: "H01", heldout: true, area: "gasto_mes", level: 1, applies: withData, turns: (c) => [`quanto saiu da minha conta em ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "exp:M1") },
-  { id: "H02", heldout: true, area: "receita_mes", level: 1, applies: withData, turns: (c) => [`quanto de dinheiro entrou pra mim em ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "inc:M1") },
+  { id: "H01", heldout: true, area: "gasto_mes", level: 1, applies: withData, turns: (c) => [`quanto saiu da minha conta em ${monthName(c.ref, 1)}?`], expect: (c) => win(num(c.t, "exp:M1"), "M1") },
+  { id: "H02", heldout: true, area: "receita_mes", level: 1, applies: withData, turns: (c) => [`quanto de dinheiro entrou pra mim em ${monthName(c.ref, 1)}?`], expect: (c) => win(num(c.t, "inc:M1"), "M1") },
   { id: "H03", heldout: true, area: "saldo_mes", level: 2, applies: withData, turns: (c) => [`fechei ${monthName(c.ref, 1)} com quanto no bolso?`], expect: (c) => num(c.t, "net:M1") },
   { id: "H04", heldout: true, area: "multi_passo", level: 2, applies: (c) => hasKey(c.t, "sum3:exp"), turns: (c) => [`somando ${monthName(c.ref, 3)}, ${monthName(c.ref, 2)} e ${monthName(c.ref, 1)}, quanto eu gastei?`], expect: (c) => num(c.t, "sum3:exp") },
   { id: "H05", heldout: true, area: "multi_passo", level: 3, applies: (c) => hasKey(c.t, "avg3:exp"), turns: (c) => [`qual foi minha média de gasto por mês entre ${monthName(c.ref, 3)} e ${monthName(c.ref, 1)}?`], expect: (c) => num(c.t, "avg3:exp") },

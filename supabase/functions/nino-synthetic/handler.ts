@@ -133,7 +133,7 @@ export async function handle(req: Request, opts: HandlerOptions = {}): Promise<R
   }
 
   if (action === "run_start") {
-    const { data, error } = await sb.from("synthetic_runs").insert({ label: String(body.label ?? "rodada").slice(0, 80), suite: body.suite === "golden" ? "golden" : "synthetic", git_sha: body.git_sha ?? null, config: body.config ?? {} }).select("id").single();
+    const { data, error } = await sb.from("synthetic_runs").insert({ label: String(body.label ?? "rodada").slice(0, 80), suite: body.suite === "golden" ? "golden" : "synthetic", git_sha: body.git_sha ?? Deno.env.get("NINO_BUILD_SHA") ?? null, config: body.config ?? {} }).select("id").single();
     return error ? json({ error: error.message }, 500) : json({ run_id: data.id });
   }
   if (action === "run_results") {

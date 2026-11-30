@@ -233,3 +233,33 @@ describe("agenda semanal no painel e no banco", () => {
     expect(sql).toContain("'random', true");
   });
 });
+
+describe("worker: versão fixa da rodada", () => {
+  it("grava a versão do código na rodada e no resumo", async () => {
+    const db = fakeDb({ synthetic_jobs: [job()] });
+    const out: any = await runJobTick(db as any, { ...deps(), buildSha: () => "c809a0b61b6912c964ddaf0cf6f11f01046e7d74" } as any, { budgetMs: 100_000 });
+    expect(out.finished).toBe(true);
+    expect(db.t.synthetic_runs[0].git_sha).toBe("c809a0b61b6912c964ddaf0cf6f11f01046e7d74");
+    expect(db.t.synthetic_runs[0].summary.git_sha).toBe("c809a0b61b6912c964ddaf0cf6f11f01046e7d74");
+  });
+  it("aborta quando a versão publicada muda no meio da rodada", async () => {
+    const db = fakeDb({
+      synthetic_jobs: [job({ status: "running", run_id: "r1", cursor: { seeded: true, index: 0, errors: 0, git_sha: "aaaaaaa1111111" } })],
+      synthetic_runs: [{ id: "r1" }],
+    });
+    const out: any = await runJobTick(db as any, { ...deps(), buildSha: () => "bbbbbbb2222222" } as any, { budgetMs: 100_000 });
+    expect(out.failed).toMatch(/versão do código mudou/);
+    expect(db.t.synthetic_jobs[0].status).toBe("failed");
+    expect(db.t.synthetic_runs[0].summary.contaminated).toBe("version_changed");
+    expect(db.t.synthetic_results).toHaveLength(0);
+  });
+  it("marca a rodada quando houve publicação durante ela", async () => {
+    const now = Date.now();
+    const db = fakeDb({
+      synthetic_jobs: [job()],
+      ops_maintenance_windows: [{ kind: "deploy", started_at: new Date(now - 1000).toISOString(), ended_at: new Date(now + 60_000).toISOString(), note: "abc1234" }],
+    });
+    await runJobTick(db as any, deps() as any, { budgetMs: 100_000 });
+    expect(db.t.synthetic_runs[0].summary).toMatchObject({ contaminated: "deploy_during_run", deploys: ["abc1234"] });
+  });
+});

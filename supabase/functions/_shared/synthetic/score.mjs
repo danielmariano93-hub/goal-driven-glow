@@ -5,7 +5,7 @@
 //   naturalidade: sinais mecânicos de resposta robótica (não muda o veredito; vira indicador e fila de revisão)
 // Veredito final: o pior entre fato e estado (WRONG > INFRA > MISS > CORRECT). Resposta errada é a pior.
 import { score as goldenScore, classify } from "./goldenScore.mjs";
-import { gradeExecutedComparison } from "./periodTruth.mjs";
+import { gradeExecutedComparison, gradeExecutedWindow } from "./periodTruth.mjs";
 
 const ROBOTIC = /período solicitado|consulta executada|resultado:|dados disponíveis indicam|como (uma )?ia\b|modelo de linguagem|não tenho acesso a essa informação|\bjson\b/i;
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
@@ -91,6 +91,13 @@ export function scoreScenario({ expect, replies, state, truth, level, today, kno
     else if (period.verdict === "UNVERIFIED" && res.verdict === "CORRECT") {
       res = { verdict: "UNVERIFIED", why: period.why };
     }
+  }
+  // Período único: a janela EXECUTADA precisa ser a pedida. Calcular outro mês reprova mesmo com texto certo;
+  // sem janela visível ou com janela parecida, só registra (não derruba a nota).
+  if (expect.window && res.verdict !== "INFRA") {
+    const period = gradeExecutedWindow({ tool_calls, today, spec: expect.window });
+    layers.periodo = period.verdict;
+    if (period.verdict === "WRONG") res = worst(res, period);
   }
   // Pergunta de resumo/balanço não é comparação: a regra de comparação do mês aberto não pode sequestrá-la.
   // O valor sozinho não distingue (a comparação também mostra o gasto do mês), então o que vale é a ferramenta executada.

@@ -45,3 +45,54 @@ export function gradeExecutedComparison({ tool_calls = [], today, mode = "same_d
     why: `janelas executadas divergentes: ${observed}; esperado: ${expectedSet.join(" vs ")}`,
   };
 }
+
+/**
+ * Gabarito independente da janela de uma pergunta de período único, a partir do "hoje" da rodada (AAAA-MM-DD).
+ * spec: "M1" (mês passado inteiro), "M2", "M3", "D15:M1" (dia 1 a 15 do mês passado), "MTD" (mês até hoje).
+ * Aritmética só de inteiros: não depende do fuso do processo.
+ */
+export function expectedWindow(today, spec) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(today ?? ""))) return null;
+  const [y, m] = today.split("-").map(Number);
+  const monthBack = (n) => { const idx = y * 12 + (m - 1) - n; return [Math.floor(idx / 12), (idx % 12) + 1]; };
+  const last = (yy, mm) => new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+  if (spec === "MTD") return { from: `${today.slice(0, 7)}-01`, to: today };
+  const d15 = /^D15:M(\d)$/.exec(String(spec));
+  if (d15) { const [yy, mm] = monthBack(Number(d15[1])); return { from: `${yy}-${pad(mm)}-01`, to: `${yy}-${pad(mm)}-15` }; }
+  const whole = /^M(\d)$/.exec(String(spec));
+  if (whole) { const [yy, mm] = monthBack(Number(whole[1])); return { from: `${yy}-${pad(mm)}-01`, to: `${yy}-${pad(mm)}-${pad(last(yy, mm))}` }; }
+  return null;
+}
+
+/** Todas as janelas {from,to} que as ferramentas executaram (em qualquer nível dos argumentos). */
+export function executedWindows(tool_calls = []) {
+  const out = [];
+  const walk = (v, depth = 0) => {
+    if (!v || typeof v !== "object" || depth > 4) return;
+    if (typeof v.from === "string" && typeof v.to === "string" && /^\d{4}-\d{2}-\d{2}/.test(v.from) && /^\d{4}-\d{2}-\d{2}/.test(v.to)) {
+      out.push({ from: v.from.slice(0, 10), to: v.to.slice(0, 10) });
+    }
+    for (const child of Object.values(v)) walk(child, depth + 1);
+  };
+  for (const call of Array.isArray(tool_calls) ? tool_calls : []) if (call?.ok === true) walk(call.args);
+  return out;
+}
+
+/**
+ * Asserção de trajetória para período único: CORRECT se alguma ferramenta executou exatamente a janela do gabarito;
+ * WRONG se nenhuma janela executada sequer toca o gabarito (calculou outro período, o caso P06); UNVERIFIED quando
+ * não há janela visível ou só há janelas que se sobrepõem sem bater.
+ */
+export function gradeExecutedWindow({ tool_calls = [], today, spec } = {}) {
+  const expected = expectedWindow(today, spec);
+  if (!expected) return { verdict: "UNVERIFIED", why: "gabarito de janela indisponível" };
+  const windows = executedWindows(tool_calls);
+  if (!windows.length) return { verdict: "UNVERIFIED", why: "nenhuma janela executada visível" };
+  const want = windowKey(expected);
+  if (windows.some((w) => windowKey(w) === want)) return { verdict: "CORRECT", why: `janela executada ${want}` };
+  const overlaps = windows.some((w) => w.from <= expected.to && w.to >= expected.from);
+  const seen = [...new Set(windows.map(windowKey))].join("; ");
+  return overlaps
+    ? { verdict: "UNVERIFIED", why: `janelas executadas ${seen} não batem exatamente com ${want}` }
+    : { verdict: "WRONG", why: `calculou outro período: ${seen}; esperado ${want}` };
+}

@@ -132,6 +132,22 @@ jobs:
           src/test/finance-core-barrel-collisions.test.ts
           src/test/confirmar-lancamento-planejado.test.ts
 
+      # Portão de avaliação offline (sem IA e sem banco): janelas das perguntas de período contra gabarito independente,
+      # asserção de trajetória, versão fixa da rodada e datas difíceis. Roda em três fusos: o resultado não pode depender
+      # do fuso do servidor.
+      - name: Avaliação offline do Nino (datas e trajetória, 3 fusos)
+        run: |
+          set -euo pipefail
+          for tz in UTC America/Sao_Paulo Asia/Tokyo; do
+            echo "== TZ=$tz"
+            TZ="$tz" npx vitest run \
+              src/test/synthetic-offline-gate.test.ts \
+              src/test/fase1-datas-estritas.test.ts \
+              src/test/fase1-resposta-cita-executado.test.ts \
+              src/test/time-spec.test.ts \
+              src/test/civil-date-ratchet.test.ts
+          done
+
       # Contratos novos precisam ser estritamente type-safe. O runtime integrado
       # ainda importa AgentCore/tools legados que já possuem dívida de tipos
       # anterior a este PR; essa dívida é reportada separadamente sem esconder o

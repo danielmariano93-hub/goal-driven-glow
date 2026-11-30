@@ -213,8 +213,9 @@ jobs:
             NINO_AI_VISION_MODEL="$NINO_AI_VISION_MODEL" \
             NINO_AI_TRANSCRIPTION_MODEL="$NINO_AI_TRANSCRIPTION_MODEL" \
             NINO_SHADOW_AI_PROVIDER="$NINO_SHADOW_AI_PROVIDER" \
-            NINO_SHADOW_AI_MODEL="$NINO_SHADOW_AI_MODEL"
-          echo 'Groq runtime configuration synced to Supabase.'
+            NINO_SHADOW_AI_MODEL="$NINO_SHADOW_AI_MODEL" \
+            NINO_BUILD_SHA="$GITHUB_SHA"
+          echo 'Groq runtime configuration and build version synced to Supabase.'
 
       - name: Remove legacy Lovable AI secret
         env:

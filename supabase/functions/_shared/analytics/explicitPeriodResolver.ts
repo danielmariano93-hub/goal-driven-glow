@@ -158,14 +158,17 @@ const MONTH_BY_NAME: Record<string, number> = {
 const MONTH_RX = "(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)";
 // "º"/"°" não são diacríticos: sobrevivem à normalização e precisam ser aceitos.
 const DAY_RX = "(\\d{1,2})\\s*[ºo°]?";
-const LEAD_RX = "(?:(?:no|do|em|ate o|desde o)\\s+)?";
+const LEAD_RX = "(?:(?:no|do|em|ate o|desde o|a partir do)\\s+)?";
 
 function resolveNamedMonthDays(t: string, raw: string, today: string): ResolvedPeriod | null {
   const year = (y: string | undefined, month: number): number => {
     const [ty, tm] = today.split("-").map(Number);
     return y ? Number(y) : month > tm ? ty - 1 : ty;
   };
-  const rangeMatch = new RegExp(`^${LEAD_RX}(?:dia\\s*)?${DAY_RX}\\s*(?:a|ate|ao|-)\\s*(?:dia\\s*)?${DAY_RX}\\s*de\\s*${MONTH_RX}(?:\\s*de\\s*(20\\d{2}))?$`).exec(t);
+  // Também dentro da frase inteira ("quanto gastei do dia 1 ao dia 15 de outubro?"): sem isso o intervalo caía na
+  // regra de "só dias" e virava o mês corrente.
+  const RANGE_BODY = `(?:dia\\s*)?${DAY_RX}\\s*(?:a|ate|ao|-)\\s*(?:dia\\s*)?${DAY_RX}\\s*de\\s*${MONTH_RX}(?:\\s*de\\s*(20\\d{2}))?`;
+  const rangeMatch = new RegExp(`^${LEAD_RX}${RANGE_BODY}$`).exec(t) ?? new RegExp(`(?:^|\\s)${RANGE_BODY}(?=$|[\\s?.!,])`).exec(t);
   if (rangeMatch) {
     const month = MONTH_BY_NAME[rangeMatch[3]];
     const y = year(rangeMatch[4], month);
@@ -177,6 +180,8 @@ function resolveNamedMonthDays(t: string, raw: string, today: string): ResolvedP
   if (single) {
     const month = MONTH_BY_NAME[single[2]];
     const day = ymd(year(single[3], month), month, Number(single[1]));
+    // "desde o dia 20 de outubro" vai até hoje, não é um dia só.
+    if (day && /^(?:desde|a partir)\b/.test(t)) return day <= today ? range(day, today, raw) : null;
     return day ? range(day, day, raw) : null;
   }
   return null;
