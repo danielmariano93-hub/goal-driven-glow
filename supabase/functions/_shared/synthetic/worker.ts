@@ -15,7 +15,32 @@ export type WorkerDeps = {
   cleanupTxs: (sb: any, userId: string, since: string) => Promise<number>;
   personaUser: (sb: any, persona: string) => Promise<string | null>;
   paraphrase: (body: any) => Promise<{ variants?: string[] }>;
+  /** Versão do código publicada (segredo NINO_BUILD_SHA gravado pelo deploy). */
+  buildSha?: () => string | null;
 };
+
+/** Versão do código em execução nesta Edge Function. */
+export function currentBuildSha(deps: Pick<WorkerDeps, "buildSha">): string | null {
+  try {
+    const sha = deps.buildSha ? deps.buildSha() : (globalThis as any).Deno?.env?.get?.("NINO_BUILD_SHA");
+    return typeof sha === "string" && /^[0-9a-f]{7,40}$/i.test(sha.trim()) ? sha.trim().toLowerCase() : null;
+  } catch { return null; }
+}
+
+/**
+ * Publicações que cruzaram a rodada (janela [início, fim] da rodada sobrepõe uma janela de deploy). Uma rodada assim
+ * mistura versões do código e o resultado dela não pode ser atribuído a nenhuma delas.
+ */
+export function deploysDuring(windows: Array<{ kind?: string; started_at: string; ended_at?: string | null; note?: string | null }>, fromIso: string, toIso: string): string[] {
+  const from = Date.parse(fromIso), to = Date.parse(toIso);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return [];
+  return (windows ?? []).filter((w) => {
+    if (w.kind && w.kind !== "deploy") return false;
+    const a = Date.parse(w.started_at);
+    const b = w.ended_at ? Date.parse(w.ended_at) : a + 30 * 60_000;
+    return Number.isFinite(a) && a <= to && b >= from;
+  }).map((w) => String(w.note ?? w.started_at));
+}
 
 /** "18/11" em horário de Brasília. */
 const dateLabel = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(8, 10) + "/" + new Date(Date.now() - 3 * 3600e3).toISOString().slice(5, 7);
@@ -69,14 +94,22 @@ export async function runJobTick(sb: any, deps: WorkerDeps, opts: { budgetMs?: n
         const { error } = await sb.rpc("synthetic_seed", { p_persona: id, p_spec: (contextFor(id, ref) as any).spec });
         if (error) return await fail(`semeadura de ${id}: ${error.message}`);
       }
+      const sha = currentBuildSha(deps);
       const { data: run, error } = await sb.from("synthetic_runs").insert({
-        label: job.label ?? "rodada do painel", suite: "synthetic",
+        label: job.label ?? "rodada do painel", suite: "synthetic", git_sha: sha,
         config: { source: job.source, total: plan.length, styles: cfg.styles ?? "rotate", reps: cfg.reps ?? 1, llm: !!cfg.llm },
       }).select("id").single();
       if (error) return await fail(`registro da rodada: ${error.message}`);
-      cursor = { seeded: true, index: 0, errors: 0 };
+      cursor = { seeded: true, index: 0, errors: 0, git_sha: sha, run_started_at: new Date().toISOString() };
       await sb.from("synthetic_jobs").update({ run_id: run.id, total: plan.length, cursor }).eq("id", job.id);
       job.run_id = run.id;
+    }
+
+    // Versão fixa: se o código publicado mudou no meio, o resto da rodada mediria outra versão. Aborta.
+    const shaNow = currentBuildSha(deps);
+    if (cursor.git_sha && shaNow && shaNow !== cursor.git_sha) {
+      await sb.from("synthetic_runs").update({ summary: { contaminated: "version_changed", from_sha: cursor.git_sha, to_sha: shaNow }, finished_at: new Date().toISOString() }).eq("id", job.run_id);
+      return await fail(`versão do código mudou no meio da rodada (${String(cursor.git_sha).slice(0, 7)} → ${shaNow.slice(0, 7)})`);
     }
 
     // 2) Roda conversas até acabar o orçamento da fatia.
@@ -142,6 +175,12 @@ export async function runJobTick(sb: any, deps: WorkerDeps, opts: { budgetMs?: n
       summary.consistency = consistency(all);
       summary.tokens = tokens;
       if (capped) { summary.capped = true; summary.planned = plan.length; }
+      summary.git_sha = cursor.git_sha ?? null;
+      try {
+        const { data: windows } = await sb.from("ops_maintenance_windows").select("kind,started_at,ended_at,note").order("started_at", { ascending: false }).limit(50);
+        const crossed = deploysDuring(windows ?? [], String(cursor.run_started_at ?? job.started_at ?? new Date().toISOString()), new Date().toISOString());
+        if (crossed.length) { summary.contaminated = "deploy_during_run"; summary.deploys = crossed; }
+      } catch { /* sem a tabela, a rodada segue sem a marca */ }
       if (cfg.report) {
         // Rodada anterior do mesmo tipo (semanal x manual), para dizer se melhorou ou piorou.
         const { data: prevRuns } = await sb.from("synthetic_runs").select("id,config,summary,finished_at").order("started_at", { ascending: false }).limit(12);

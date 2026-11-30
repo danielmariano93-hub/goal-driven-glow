@@ -47,7 +47,10 @@ export function buildWeeklyReport({ summary, results = [], previous = null, capp
   } else {
     lines.push("", `${plural(wrong, "resposta errada", "respostas erradas")} de ${total} (${pct(rate)}% certas).`);
   }
-  if (previous && Number.isFinite(Number(previous.ok_rate))) {
+  if (summary?.contaminated === "deploy_during_run") {
+    lines.push("", "Atenção: houve publicação de código durante a rodada. O resultado mistura versões e não vale como medida.");
+  }
+  if (previous && Number.isFinite(Number(previous.ok_rate)) && !previous.contaminated) {
     const diff = Math.round((rate - Number(previous.ok_rate)) * 1000) / 10;
     const trend = Math.abs(diff) < 0.5 ? "estável" : diff > 0 ? `melhorou ${pct(diff / 100)} ponto(s)` : `piorou ${pct(-diff / 100)} ponto(s)`;
     lines.push(`Rodada anterior: ${pct(previous.ok_rate)}% certas, ${plural(Number(previous.wrong ?? 0), "errada", "erradas")}. Agora ${trend}.`);
