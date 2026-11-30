@@ -263,6 +263,17 @@ jobs:
           rm -f /tmp/cron-secret.json
           echo 'Internal cron credential synchronized from Vault to Edge runtime.'
 
+      - name: Mark deploy window start
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          # Janela de publicação: os alertas de saúde ignoram latência/erros destes minutos (ops_in_maintenance).
+          # Não bloqueia o deploy se a marcação falhar.
+          curl --silent --show-error --max-time 20 --output /dev/null --write-out 'ops_mark_deploy start: %{http_code}\n' \
+            --request POST "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/database/query" \
+            --header "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" --header "Content-Type: application/json" \
+            --data "{\"query\":\"select public.ops_mark_deploy('start', '${GITHUB_SHA::7}')\"}" || true
+
       - name: Deploy complete application Edge Function backend
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -293,6 +304,18 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: supabase functions list --project-ref "$SUPABASE_PROJECT_REF"
+
+      - name: Mark deploy window end
+        if: always()
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          # Janela de publicação: os alertas de saúde ignoram latência/erros destes minutos (ops_in_maintenance).
+          # Não bloqueia o deploy se a marcação falhar.
+          curl --silent --show-error --max-time 20 --output /dev/null --write-out 'ops_mark_deploy end: %{http_code}\n' \
+            --request POST "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/database/query" \
+            --header "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" --header "Content-Type: application/json" \
+            --data "{\"query\":\"select public.ops_mark_deploy('end', '${GITHUB_SHA::7}')\"}" || true
 
       - name: Deployment receipt
         run: |
