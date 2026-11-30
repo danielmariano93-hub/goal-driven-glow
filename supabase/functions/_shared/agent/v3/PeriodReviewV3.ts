@@ -16,7 +16,8 @@ export const PERIOD_REVIEW_VERSION = "nino_period_review.v1";
 
 export type Amount = { name: string; value: number };
 
-export type ReviewPeriod = { from: string; to: string; label?: string | null };
+/** `kind` vem da resolução determinística do período (TimeSpec): "week" = esta semana (seg até hoje) ou semana fechada. */
+export type ReviewPeriod = { from: string; to: string; label?: string | null; kind?: "day" | "week" | "month" | "rolling" | "range" | null };
 
 export type PeriodReviewInput = {
   today: string;
@@ -30,6 +31,8 @@ export type PeriodReviewInput = {
   upcoming: Array<{ name: string; amount: number; date: string }>;
   donation_goal_names: string[];
   savings_goals: Array<{ name: string; remaining: number }>;
+  /** O período pedido começou hoje e o balanço passou para o anterior completo do mesmo tipo. */
+  rolled_back_from?: "week" | "month" | null;
 };
 
 export type CategoryNote = {
@@ -106,10 +109,39 @@ export function isOngoing(period: ReviewPeriod, today: string): boolean {
   return period.from <= today && period.to >= today;
 }
 
+const DAY_MS = 86_400_000;
+const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+const spanDays = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / DAY_MS) + 1;
+
+/** Semana de calendário: começa na segunda e é a semana resolvida (seg até hoje) ou a semana fechada de 7 dias. */
+export function isCalendarWeek(period: ReviewPeriod): boolean {
+  if (new Date(`${period.from}T12:00:00Z`).getUTCDay() !== 1) return false;
+  return period.kind === "week" || spanDays(period.from, period.to) === 7;
+}
+
+/**
+ * Balanço de um período de calendário (semana ou mês) que começou HOJE não tem o que contar ainda:
+ * vale o período anterior completo do mesmo tipo ("relatório semanal" numa segunda = semana passada).
+ * Qualquer outro período segue exatamente como pedido.
+ */
+export function reviewPeriodFor(period: ReviewPeriod, today: string): { period: ReviewPeriod; rolled_back_from: "week" | "month" | null } {
+  if (!isOngoing(period, today) || period.from !== today) return { period, rolled_back_from: null };
+  if (monthLabel(period) && (period.kind === "month" || period.to === lastDayOfMonth(period.from))) {
+    const [y, m] = period.from.split("-").map(Number);
+    const from = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
+    return { period: { from, to: lastDayOfMonth(from), label: MONTHS[Number(from.slice(5, 7)) - 1], kind: "month" }, rolled_back_from: "month" };
+  }
+  if (isCalendarWeek(period)) {
+    return { period: { from: addDays(period.from, -7), to: addDays(period.from, -1), label: "semana passada", kind: "week" }, rolled_back_from: "week" };
+  }
+  return { period, rolled_back_from: null };
+}
+
 /**
  * Janela equivalente anterior: mês em curso compara com o mesmo trecho do mês
  * passado (1 a N); mês fechado compara com o mês anterior inteiro; qualquer
- * outro recorte compara com o mesmo número de dias imediatamente antes.
+ * outro recorte compara com o período anterior de mesmo tamanho, nos MESMOS dias
+ * já decorridos (semana em curso de seg a qua = seg a qua da semana anterior).
  */
 export function comparisonPeriodFor(period: ReviewPeriod, today: string): ReviewPeriod {
   const effectiveTo = isOngoing(period, today) ? today : period.to;
@@ -125,10 +157,11 @@ export function comparisonPeriodFor(period: ReviewPeriod, today: string): Review
     }
     return { from: prevStart, to: prevEnd, label: MONTHS[Number(prevStart.slice(5, 7)) - 1] };
   }
-  const days = Math.round((Date.parse(`${effectiveTo}T12:00:00Z`) - Date.parse(`${period.from}T12:00:00Z`)) / 86_400_000) + 1;
-  const to = new Date(Date.parse(`${period.from}T12:00:00Z`) - 86_400_000);
-  const from = new Date(to.getTime() - (days - 1) * 86_400_000);
-  return { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), label: null };
+  // Semana: mesmos dias da semana anterior (seg a qua contra seg a qua), mesmo com a semana em curso.
+  const length = isCalendarWeek(period) ? 7 : spanDays(period.from, period.to);
+  const elapsed = Math.min(length, spanDays(period.from, effectiveTo));
+  const from = addDays(period.from, -length);
+  return { from, to: addDays(from, elapsed - 1), label: null };
 }
 
 /** Últimos N meses completos antes do início do período. */
@@ -294,7 +327,12 @@ export function buildPeriodReview(input: PeriodReviewInput): PeriodReviewResult 
   }
 
   // ---- corpo diagramado -------------------------------------------------------
-  const sections: string[] = [periodTitle(input.period, input.today)];
+  const rolledNote = input.rolled_back_from === "week"
+    ? "A semana começou hoje, então trago o balanço da semana passada."
+    : input.rolled_back_from === "month"
+      ? "O mês começou hoje, então trago o balanço do mês passado."
+      : null;
+  const sections: string[] = [rolledNote ? `${rolledNote}\n\n${periodTitle(input.period, input.today)}` : periodTitle(input.period, input.today)];
   const money1: string[] = [`*Entradas:* ${money(income)}`];
   if (extra.length) money1.push(`↳ ${money(extra[0].value)} de ${extra[0].name}, fora do seu normal`);
   money1.push(`*Gastos:* ${money(expense)}`);
@@ -320,6 +358,7 @@ export function buildPeriodReview(input: PeriodReviewInput): PeriodReviewResult 
   const blocks = sections.join("\n\n");
 
   const facts = {
+    rolled_back_from: input.rolled_back_from ?? null,
     version: PERIOD_REVIEW_VERSION,
     period: { from: input.period.from, to: ongoing ? input.today : input.period.to, ongoing },
     income_total: income,
@@ -374,6 +413,8 @@ export async function executePeriodReview(args: {
       return { ok: false, result: null, error: message };
     }
   };
+  const chosen = reviewPeriodFor(args.period, args.today);
+  args = { ...args, period: chosen.period };
   const ongoing = isOngoing(args.period, args.today);
   const to = ongoing ? args.today : args.period.to;
   const comparison = comparisonPeriodFor(args.period, args.today);
@@ -399,6 +440,7 @@ export async function executePeriodReview(args: {
   const review = buildPeriodReview({
     today: args.today,
     period: args.period,
+    rolled_back_from: chosen.rolled_back_from,
     expense: { total: Number(expense.result?.total_metric ?? 0), categories: amounts(expense.result) },
     income: { total: Number(income.result?.total_metric ?? 0), categories: amounts(income.result) },
     comparison: previous.ok

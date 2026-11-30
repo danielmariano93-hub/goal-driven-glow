@@ -260,6 +260,16 @@ const LEGACY_ADVISORY_FALLBACK: Record<string, string> = {
   spending_goal_plan: "financial_plan",
 };
 
+/** Grão do primeiro período do balanço, lido do spec fechado (TimeSpec), nunca do texto. */
+function periodGrainOf(task: SemanticTaskV3): "day" | "week" | "month" | null {
+  if (task.kind !== "advisory") return null;
+  const kind = String((task.periods?.[0] as any)?.spec?.kind ?? "");
+  if (kind === "week") return "week";
+  if (kind === "calendar_month" || kind === "named_month") return "month";
+  if (kind === "today" || kind === "yesterday") return "day";
+  return null;
+}
+
 function advisoryParamsOf(task: SemanticTaskV3): Record<string, unknown> | null {
   if (task.kind !== "advisory") return null;
   const params: Record<string, unknown> = {};
@@ -408,7 +418,11 @@ export function bridgeTurnSpecV3ToRuntime(
       reference,
       financial_read: null,
       advisory_kind: advisoryKind,
-      advisory_params: options.extended ? advisoryParamsOf(task) : null,
+      advisory_params: (() => {
+        const base = options.extended ? advisoryParamsOf(task) : null;
+        const grain = advisoryKind === "period_review" ? periodGrainOf(task) : null;
+        return grain ? { ...(base ?? {}), period_grain: grain } : base;
+      })(),
     }), temporalFocus);
     return contract ? { ok: true, contract, errors: [] } : { ok: false, contract: null, errors: ["advisory_bridge_rejected"] };
   }
