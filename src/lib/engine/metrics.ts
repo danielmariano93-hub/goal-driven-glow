@@ -426,10 +426,20 @@ export interface FinancialSnapshot {
 }
 
 
-function monthRangeOf(d: Date): DateRange {
-  const start = new Date(d.getFullYear(), d.getMonth(), 1);
-  const end = new Date(d.getFullYear(), d.getMonth() + 1, 0);
-  return { start: todayISO(start), end: todayISO(end) };
+// Datas financeiras são civis em America/Sao_Paulo. O servidor roda em UTC: montar "meia-noite local" com
+// `new Date(ano, mês, dia)` e depois formatar em SP recuava um dia (novembro virava 31/10–29/11).
+// Aritmética de calendário feita sobre o dia civil de SP, ao meio-dia UTC (sem fuso no meio).
+function civilOf(d: Date): { y: number; m: number; d: number } {
+  const [y, m, day] = todayISO(d).split("-").map(Number);
+  return { y, m, d: day };
+}
+function civilISO(y: number, monthIndex: number, day: number): string {
+  return new Date(Date.UTC(y, monthIndex, day, 12)).toISOString().slice(0, 10);
+}
+
+export function monthRangeOf(d: Date): DateRange {
+  const c = civilOf(d);
+  return { start: civilISO(c.y, c.m - 1, 1), end: civilISO(c.y, c.m, 0) };
 }
 
 /**
@@ -736,9 +746,9 @@ export function computeCategoryBaseline(
   let total = 0;
   let counted = 0;
   for (let i = 1; i <= months; i++) {
-    const ref = new Date(today.getFullYear(), today.getMonth() - i, 1);
-    const start = todayISO(new Date(ref.getFullYear(), ref.getMonth(), 1));
-    const end = todayISO(new Date(ref.getFullYear(), ref.getMonth() + 1, 0));
+    const c = civilOf(today);
+    const start = civilISO(c.y, c.m - 1 - i, 1);
+    const end = civilISO(c.y, c.m - i, 0);
     // finance_truth.v1: baseline usa a MESMA verdade do ranking — categoria
     // econômica efetiva e estorno abatendo a despesa original.
     // `goal_consumption.v1`: a base também desconsidera parcelas de compras anteriores,
@@ -835,7 +845,7 @@ export function computeFinancialSnapshot(input: FinancialSnapshotInput): Financi
   const mtdAvg = round2(mtdExpense / daysElapsed);
 
   // ── Ritmo típico (janela móvel de 90 dias, sem fixas nem atípicos) ─────────
-  const typicalWindowStart = todayISO(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 89));
+  const typicalWindowStart = (() => { const c = civilOf(today); return civilISO(c.y, c.m - 1, c.d - 89); })();
   const typicalRhythm = computeRhythm(input.txs as RhythmTx[], { start: typicalWindowStart, end: todayIso }, {
     categoryNameById: input.categoryNameById ?? {},
   });
@@ -878,7 +888,7 @@ export function computeFinancialSnapshot(input: FinancialSnapshotInput): Financi
         return { id: g.id, name: `Doação · ${g.name}`, amount: date ? current.remaining : 0, date: date || due };
       }
       const dueDay = Math.max(1, Math.min(28, Number(g.donation_due_day ?? 25)));
-      const next = todayISO(new Date(today.getFullYear(), today.getMonth() + 1, dueDay));
+      const next = (() => { const c = civilOf(today); return civilISO(c.y, c.m, dueDay); })();
       return { id: g.id, name: `Doação · ${g.name}`, amount: g.donation_end_date && next > g.donation_end_date ? 0 : current.target, date: next };
     })
     .filter((d) => d.amount > 0);
