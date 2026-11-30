@@ -1,0 +1,16 @@
+{
+ "src/lib/engine/canonicalFacts.ts": 3,
+ "src/lib/engine/dailyAverage.ts": 24,
+ "src/lib/engine/facts.ts": 12,
+ "src/lib/engine/goalPerformanceAssessment.ts": 9,
+ "src/lib/engine/goalStrategy.ts": 6,
+ "src/lib/engine/incomeProjection.ts": 10,
+ "src/lib/engine/recurringSchedule.ts": 16,
+ "src/lib/engine/spendingRhythm.ts": 34,
+ "supabase/functions/_shared/agent/core/UserProfile.ts": 3,
+ "supabase/functions/_shared/agent/goalPerformanceTool.ts": 2,
+ "supabase/functions/_shared/agent/tools.ts": 2,
+ "supabase/functions/_shared/analytics/periods.ts": 2,
+ "supabase/functions/_shared/insights/facts.ts": 9,
+ "supabase/functions/_shared/engine/goalStrategy.ts": 6
+}

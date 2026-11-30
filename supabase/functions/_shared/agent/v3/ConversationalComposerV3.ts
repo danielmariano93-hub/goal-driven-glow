@@ -16,6 +16,7 @@ import { callStructuredFunction } from "../../ai-structured.ts";
 import { resolveAiProvider, type AiProviderConfig } from "../../ai-runtime.ts";
 import { BANNED_WORDS } from "../../copy/ninoVoice.ts";
 import { citedNumbers, matchesEvidence } from "../narrative/NarrativeGuard.ts";
+import { monthsNamedIn } from "../../time/TimeSpec.ts";
 
 const STATUS_CODE_PT: Record<string, string> = {
   at_risk: "em risco", on_track: "no ritmo", over_limit: "acima do limite", exceeded: "estourada",
@@ -289,6 +290,21 @@ function allowedDateKeys(texts: string[], evidence: unknown[]): Set<string> {
   return keys;
 }
 
+/**
+ * Meses que a resposta pode NOMEAR: os que aparecem nas datas da evidência executada (janelas e lançamentos) e os
+ * que o texto determinístico já nomeia. O pedido da pessoa não conta: se ela pediu outubro e o código executou
+ * novembro, dizer "outubro" seria afirmar um período que não foi calculado. `null` = evidência sem datas.
+ */
+function executedMonths(deterministicBody: string, evidence: unknown[]): Set<number> | null {
+  let raw = "";
+  try { raw = JSON.stringify(evidence ?? []); } catch { /* ignore */ }
+  const months = new Set<number>();
+  for (const m of raw.matchAll(/\b(20\d{2})-(\d{2})(?:-\d{2})?\b/g)) months.add(Number(m[2]));
+  if (!months.size) return null;
+  for (const m of monthsNamedIn(deterministicBody)) months.add(m);
+  return months;
+}
+
 const PROVIDER_OR_INTERNAL = [
   /\bgpt\b/i, /\bopenai\b/i, /\bgroq\b/i, /\bllm\b/i, /modelo de linguagem/i, /\bprompt\b/i,
   /intelig[êe]ncia artificial/i, /\bsou uma ia\b/i, /\bengine\b/i, /\bmotor\b/i, /\bferramenta\b/i,
@@ -330,6 +346,10 @@ export function guardComposedReply(args: {
   const dates = allowedDateKeys(sourceTexts, recovery ? [] : input.evidence);
   for (const key of citedDateKeys(text)) {
     if (!dates.has(key)) push(`date_not_in_evidence:${key}`);
+  }
+  if (!recovery && input.kind !== "conversation") {
+    const months = executedMonths(input.deterministic_body, input.evidence ?? []);
+    if (months) for (const m of monthsNamedIn(text)) if (!months.has(m)) push(`month_not_in_evidence:${m}`);
   }
 
   if (input.kind === "answer") {

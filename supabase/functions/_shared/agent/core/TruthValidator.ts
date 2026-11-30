@@ -5,6 +5,8 @@
 // Core troca a resposta pela headline canônica da própria ferramenta.
 // deno-lint-ignore-file no-explicit-any
 
+import { monthsNamedIn } from "../../time/TimeSpec.ts";
+
 export type TruthIssue =
   | { type: "value_not_in_evidence"; value: number }
   | { type: "percent_not_in_evidence"; value: number }
@@ -35,6 +37,8 @@ export type TruthVerdict = {
 const MONEY_RX = /R\$\s*(-?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|-?\d+(?:[.,]\d{1,2})?)/g;
 const PERCENT_RX = /(-?\d{1,3}(?:[.,]\d{1,2})?)\s*%/g;
 const YMD_RX = /\b(20\d{2})-(\d{2})-(\d{2})\b/g;
+const COMPARATIVE_RX = /\b(compar\w*|vs\.?|versus|contra|anterior|passad[oa]|em rela[çc][ãa]o)\b/i;
+const DMY_RX = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/g;
 
 
 function parseBrl(raw: string): number {
@@ -78,6 +82,34 @@ function collectDirections(value: unknown, out: Set<"below" | "above" | "equal">
     }
     for (const item of Object.values(record)) collectDirections(item, out, depth + 1);
   }
+}
+
+/**
+ * Primeira data ou mês citado na resposta que cai FORA da janela executada: AAAA-MM-DD, dd/mm(/aaaa) e nomes de
+ * mês. dd/mm sem ano assume o ano da janela (ou o ano seguinte/anterior quando a janela cruza a virada).
+ */
+export function periodMismatch(reply: string, period: { from: string; to: string }): string | null {
+  for (const match of reply.matchAll(YMD_RX)) {
+    if (match[0] < period.from || match[0] > period.to) return match[0];
+  }
+  // Comparações citam a janela de referência de propósito; ali só a data ISO completa é verificada.
+  if (COMPARATIVE_RX.test(reply)) return null;
+  const years = [...new Set([period.from.slice(0, 4), period.to.slice(0, 4)])];
+  for (const m of reply.matchAll(DMY_RX)) {
+    const day = Number(m[1]), month = Number(m[2]);
+    if (day < 1 || day > 31 || month < 1 || month > 12) continue;
+    const y = m[3] ? (m[3].length === 2 ? `20${m[3]}` : m[3]) : null;
+    const candidates = (y ? [y] : years).map((yy) => `${yy}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
+    if (!candidates.some((iso) => iso >= period.from && iso <= period.to)) return m[0];
+  }
+  const touched = new Set<number>();
+  for (let key = period.from.slice(0, 7), guard = 0; key <= period.to.slice(0, 7) && guard < 400; guard++) {
+    touched.add(Number(key.slice(5, 7)));
+    const [yy, mm] = key.split("-").map(Number);
+    key = mm === 12 ? `${yy + 1}-01` : `${yy}-${String(mm + 1).padStart(2, "0")}`;
+  }
+  const named = monthsNamedIn(reply).find((m) => !touched.has(m));
+  return named ? `mês ${named}` : null;
 }
 
 /**
@@ -179,13 +211,8 @@ export function validateAgainstEvidence(
   }
 
   if (expectedPeriod?.from) {
-    for (const match of String(reply ?? "").matchAll(YMD_RX)) {
-      const found = match[0];
-      if (found < expectedPeriod.from || found > expectedPeriod.to) {
-        issues.push({ type: "period_mismatch", expected: `${expectedPeriod.from}..${expectedPeriod.to}`, found });
-        break;
-      }
-    }
+    const mismatch = periodMismatch(String(reply ?? ""), expectedPeriod);
+    if (mismatch) issues.push({ type: "period_mismatch", expected: `${expectedPeriod.from}..${expectedPeriod.to}`, found: mismatch });
   }
 
 
