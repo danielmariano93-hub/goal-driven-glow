@@ -492,6 +492,7 @@ Deno.serve(async (req) => {
       if (chargeKind) {
         let suppression: string | null = null;
         if (participant.reminders_paused_at) suppression = "participant_reminders_paused";
+        else if (job.installment_id && await installmentRemindersPaused(sb, String(job.installment_id))) suppression = "installment_reminders_paused";
         else if (job.installment_id && !receivable) suppression = "installment_missing";
         else if (receivable && receivable.settlement_status === "cancelled") suppression = "cancelled";
         else if (receivable && receivable.settlement_status === "paid") suppression = "already_paid";
@@ -748,3 +749,9 @@ Deno.serve(async (req) => {
     failed,
   }, failedJobs, { errorCode: "split_reminder_delivery_failed" });
 });
+
+/** Cobrança pausada só para esta parcela (atraso combinado): o lembrete não sai, mesmo se o job já existia. */
+async function installmentRemindersPaused(sb: any, installmentId: string): Promise<boolean> {
+  const { data } = await sb.from("shared_expense_installments").select("reminders_paused_at").eq("id", installmentId).maybeSingle();
+  return Boolean((data as { reminders_paused_at?: string | null } | null)?.reminders_paused_at);
+}
