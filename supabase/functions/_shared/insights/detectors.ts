@@ -207,7 +207,7 @@ export function deterministicCandidates(s: DeterministicSignals): DeterministicC
       detector: "category_growth",
       type: "habit",
       title: `${growth.name} subiu neste mês`,
-      body: `Você já gastou ${brl(growth.current)} em ${growth.name}, contra ${brl(growth.previous)} no mês anterior. Vale decidir um teto antes do fim do mês.`,
+      body: `Você já gastou ${brl(growth.current)} em ${growth.name}, contra ${brl(growth.previous)} nos mesmos dias do mês anterior. Vale decidir um teto antes do fim do mês.`,
       cta_label: "Definir meta",
       cta_route: "/app/metas",
       model: "deterministic",

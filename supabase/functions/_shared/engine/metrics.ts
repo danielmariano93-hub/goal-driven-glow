@@ -236,7 +236,10 @@ function daysInclusive(a: string, b: string): number {
   return Math.max(1, Math.round((e - s) / 86_400_000) + 1);
 }
 
-const AGENT_TRANSACTION_SELECT = "id,account_id,category_id,type,status,amount,refund_of_transaction_id,merchant_name,friendly_description,origin,installments_total,occurred_at,posted_at,posted_at_source,purchase_date,behavioral_day,behavior_date_source,behavior_date_confidence,description,transfer_group_id,payment_method,credit_card_id,settles_card_id,movement_kind,investment_id,competence_date,economic_competence_date,installment_anticipated,created_at,local_occurred_at";
+// Precisa das mesmas colunas contábeis da Home (`derived/txColumns.ts`): sem `installment_number` e
+// `purchase_group_id` o motor não reconhece parcelas de compras antigas e as soma na meta do mês
+// (caso real: "Transporte passou o teto em R$ 779" com a meta em R$ 907,61 de R$ 958,61).
+export const AGENT_TRANSACTION_SELECT = "id,account_id,category_id,type,status,amount,refund_of_transaction_id,merchant_name,friendly_description,origin,installments_total,occurred_at,posted_at,posted_at_source,purchase_date,behavioral_day,behavior_date_source,behavior_date_confidence,description,transfer_group_id,payment_method,credit_card_id,settles_card_id,movement_kind,investment_id,competence_date,economic_competence_date,installment_anticipated,created_at,local_occurred_at,installment_number,purchase_group_id,superseded_by,raw_description";
 
 async function fetchAllAgentTransactions(sb: SupabaseClient, user_id: string) {
   const pageSize = 1_000;

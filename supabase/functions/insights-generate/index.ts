@@ -253,14 +253,14 @@ async function runForUser(supa: SupabaseClient, uid: string, force: boolean): Pr
     supa.from("goal_contributions").select("goal_id,amount").eq("user_id", uid),
     supa
       .from("transactions")
-      .select("id,type,amount,category_id,occurred_at,status,transfer_group_id,description,account_id,payment_method,credit_card_id,settles_card_id,movement_kind")
+      .select("id,type,amount,category_id,occurred_at,status,transfer_group_id,description,account_id,payment_method,credit_card_id,settles_card_id,movement_kind,installment_number,installments_total,purchase_group_id,purchase_date,competence_date")
       .eq("user_id", uid)
       .eq("status", "confirmed")
       .gte("occurred_at", `${ym}-01`)
       .order("occurred_at", { ascending: false }),
     supa
       .from("transactions")
-      .select("id,type,amount,category_id,occurred_at,status,transfer_group_id,description,account_id,payment_method,credit_card_id,settles_card_id,movement_kind")
+      .select("id,type,amount,category_id,occurred_at,status,transfer_group_id,description,account_id,payment_method,credit_card_id,settles_card_id,movement_kind,installment_number,installments_total,purchase_group_id,purchase_date,competence_date")
       .eq("user_id", uid)
       .eq("status", "confirmed")
       .gte("occurred_at", `${prevYm}-01`)
@@ -388,31 +388,12 @@ async function runForUser(supa: SupabaseClient, uid: string, force: boolean): Pr
   const commitments30d = computeCommitmentAgenda({ ...agendaBase, horizonDays: 30 });
 
   // ---- sinais adicionais do catálogo (todos derivados de evidência real) ----
-  const prevYM = (() => {
-    const d = new Date(now0.getFullYear(), now0.getMonth() - 1, 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-  })();
   let categoryGrowth: { name: string; current: number; previous: number; growthPct: number } | null = null;
+  // Mesma conta que escolheu a categoria (mesmos dias, sem parcelas antigas nem contas fixas): o texto
+  // nunca recalcula com outro critério.
   if (signals.category_growth) {
-    const target = signals.category_growth.name;
-    const sumFor = (month: string) =>
-      allTx.reduce((acc, t) => {
-        const row = t as unknown as { type?: string; occurred_at?: string; category_id?: string | null; amount?: number | string };
-        if (row.type !== "expense") return acc;
-        if (String(row.occurred_at ?? "").slice(0, 7) !== month) return acc;
-        if ((catNames.get(String(row.category_id ?? "")) ?? "") !== target) return acc;
-        return acc + Math.abs(Number(row.amount ?? 0));
-      }, 0);
-    const current = Number(sumFor(ym).toFixed(2));
-    const previous = Number(sumFor(prevYM).toFixed(2));
-    if (current > 0 && previous > 0) {
-      categoryGrowth = {
-        name: target,
-        current,
-        previous,
-        growthPct: Number((((current - previous) / previous) * 100).toFixed(1)),
-      };
-    }
+    const g = signals.category_growth;
+    categoryGrowth = { name: g.name, current: g.current, previous: g.previous, growthPct: g.growth_pct };
   }
 
   // Anomalia de valor: compara cada gasto RECENTE com o típico da PRÓPRIA
