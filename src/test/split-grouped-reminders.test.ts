@@ -198,3 +198,16 @@ describe("ligação no despachante", () => {
     expect(grouped).not.toMatch(/payment_confirmation|"invite"/);
   });
 });
+
+describe("parcela com cobrança pausada (atraso combinado)", () => {
+  it("a parcela pausada não entra na mensagem; a outra segue", async () => {
+    const db = fakeDb(seed({ shared_expense_installments: [{ id: "inst-r1", reminders_paused_at: "2026-11-30T12:00:00Z" }, { id: "inst-c2", reminders_paused_at: null }] }));
+    const group = (await planReminderGroups(db.sb, jobs)).get("job-reveillon") ?? (await planReminderGroups(db.sb, jobs)).get("job-carro")!;
+    await dispatchGroupedReminder(db.sb, group, ctx);
+    const paused = db.tables.reminder_jobs.find((j) => j.id === "job-reveillon")!;
+    expect(paused.status).toBe("skipped");
+    expect(paused.cancel_reason).toBe("installment_reminders_paused");
+    for (const ob of db.tables.outbound_messages) expect(clean(ob.body)).not.toContain("Réveillon RJ");
+  });
+});
+

@@ -176,6 +176,11 @@ export async function dispatchGroupedReminder(sb: any, group: ReminderGroup, dep
     if (!["pending", "partial", "notified"].includes(String(participant.status))) { await drop(job, "participant_settled"); continue; }
     if (String(expense.status) === "cancelled" || expense.deleted_at || String(expense.status) === "settled") { await drop(job, "split_closed"); continue; }
     if (participant.reminders_paused_at) { await drop(job, "participant_reminders_paused"); continue; }
+    if (job.installment_id) {
+      // Cobrança pausada só para esta parcela (atraso combinado): não sai, mesmo com job já criado.
+      const { data: inst } = await sb.from("shared_expense_installments").select("reminders_paused_at").eq("id", job.installment_id).maybeSingle();
+      if ((inst as { reminders_paused_at?: string | null } | null)?.reminders_paused_at) { await drop(job, "installment_reminders_paused"); continue; }
+    }
     if (participant.opt_out_at) { await drop(job, "opted_out"); continue; }
     if (!row) { await drop(job, "installment_missing"); continue; }
     if (row.settlement_status === "cancelled") { await drop(job, "cancelled"); continue; }
