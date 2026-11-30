@@ -90,7 +90,7 @@ import {
 } from "../v3/ConversationalComposerV3.ts";
 import { executeAdvisorReasoning, isAdvisorReasoningKind } from "../v3/AdvisorReasoningV3.ts";
 import { executeSpendingGoalAdvice } from "./SpendingGoalTools.ts";
-import { executeCategoryReading, executePeriodReview } from "../v3/PeriodReviewV3.ts";
+import { executeCategoryReading, executePeriodReview, reviewPeriodFor } from "../v3/PeriodReviewV3.ts";
 import {
   capSeriesWindow, loadScopedSeries, SCOPED_SERIES_ENGINE, scopedSeriesExecutedIR, scopedSeriesText,
 } from "./handlers/ScopedSeriesHandler.ts";
@@ -1193,7 +1193,9 @@ async function executeContract(
     const monthStart = `${today.slice(0, 8)}01`;
     const [year, month] = today.split("-").map(Number);
     const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-    const period = resolved ? { from: resolved.from, to: resolved.to, label: resolved.label ?? null } : { from: monthStart, to: monthEnd, label: null };
+    const period = resolved
+      ? { from: resolved.from, to: resolved.to, label: resolved.label ?? null, kind: contract.advisory_params?.period_grain ?? null }
+      : { from: monthStart, to: monthEnd, label: null, kind: "month" as const };
     const toolCtx = {
       sb, user_id: input.user_id, conversation_id: input.conversation_id, user_text: canonical, evidenceCache,
     } as any;
@@ -1221,7 +1223,8 @@ async function executeContract(
       compose_kind: "review", layout_tail: review.blocks,
       evidence: [{ period_review: review.facts }],
       tools: calls.map((call) => call.tool_name), tool_calls: calls,
-      active_period: { from: period.from, to: period.to, label: period.label ?? null },
+      // O período que de fato foi analisado (semana/mês que começou hoje vira o anterior completo).
+      active_period: (() => { const p = reviewPeriodFor(period, today).period; return { from: p.from, to: p.to, label: p.label ?? null }; })(),
       diagnostics: { period_review: { version: review.version, ok: true } },
     };
   }

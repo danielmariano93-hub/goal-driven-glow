@@ -155,6 +155,9 @@ export type AdvisoryParams = {
   } | null;
   options?: string[];
   goal?: string | null;
+  /** Tipo do período pedido, vindo do TimeSpec da autoridade semântica (não do texto): o balanço de uma
+   *  semana/mês que começou hoje passa para o anterior completo. */
+  period_grain?: "day" | "week" | "month" | null;
 };
 
 function normalizeAdvisoryParams(raw: unknown): AdvisoryParams | null {
@@ -178,6 +181,7 @@ function normalizeAdvisoryParams(raw: unknown): AdvisoryParams | null {
     out.options = value.options.map((o: unknown) => String(o ?? "").trim().slice(0, 160)).filter(Boolean).slice(0, 6);
   }
   if (value.goal != null && String(value.goal).trim()) out.goal = String(value.goal).trim().slice(0, 120);
+  if (["day", "week", "month"].includes(String(value.period_grain))) out.period_grain = value.period_grain;
   return Object.keys(out).length ? out : null;
 }
 
