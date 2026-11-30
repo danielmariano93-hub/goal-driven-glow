@@ -33,7 +33,7 @@ function snapshotOf(txs: Tx[], today: Date) {
 }
 
 describe("financial_snapshot_contract.v5 — ritmo e projeção", () => {
-  const today = new Date(2026, 2, 10); // 10/03/2026
+  const today = new Date("2026-03-10T12:00:00-03:00"); // 10/03/2026 ao meio-dia em SP (independe do fuso da máquina)
 
   it("ritmo atual = consumo realizado do mês ÷ dias corridos, com dias sem gasto", () => {
     const snap = snapshotOf([tx({ amount: 300, occurred_at: "2026-03-02", posted_at: "2026-03-02" })], today);
@@ -81,10 +81,10 @@ describe("financial_snapshot_contract.v5 — ritmo e projeção", () => {
   });
 
   it("confiança é preliminar no início do mês e alta depois de 14 dias", () => {
-    expect(snapshotOf([], new Date(2026, 2, 2)).projection.confidence).toBe("insufficient");
-    expect(snapshotOf([], new Date(2026, 2, 5)).projection.confidence).toBe("low");
-    expect(snapshotOf([], new Date(2026, 2, 10)).projection.confidence).toBe("medium");
-    expect(snapshotOf([], new Date(2026, 2, 20)).projection.confidence).toBe("high");
+    expect(snapshotOf([], new Date("2026-03-02T12:00:00-03:00")).projection.confidence).toBe("insufficient");
+    expect(snapshotOf([], new Date("2026-03-05T12:00:00-03:00")).projection.confidence).toBe("low");
+    expect(snapshotOf([], new Date("2026-03-10T12:00:00-03:00")).projection.confidence).toBe("medium");
+    expect(snapshotOf([], new Date("2026-03-20T12:00:00-03:00")).projection.confidence).toBe("high");
   });
 
   it("transferência entre contas nunca entra no ritmo", () => {
