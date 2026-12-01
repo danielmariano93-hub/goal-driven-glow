@@ -23,6 +23,7 @@ export const FINANCE_CORE_MODULES = [
   "autonomyCatalog",
   "actionLedger",
   "deliveryOutcome",
+  "proposedAction",
   "communicationPyramid",
   "metricsRegistry",
   "facts",

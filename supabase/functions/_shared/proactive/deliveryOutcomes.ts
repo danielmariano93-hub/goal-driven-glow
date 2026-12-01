@@ -16,7 +16,7 @@ export async function closeDeliveryOutcomes(sb: SupabaseClient, now = new Date()
   const until = new Date(now.getTime() - OUTCOME_DEADLINE_HOURS * 3_600_000).toISOString();
   const since = new Date(now.getTime() - LOOKBACK_DAYS * 86_400_000).toISOString();
   const { data, error } = await sb.from("communication_deliveries")
-    .select("id,channel,status,delivered_at,acted_at,interacted_at,action_taken,user_feedback,false_positive,evidence")
+    .select("id,suggestion_id,channel,status,delivered_at,acted_at,interacted_at,action_taken,user_feedback,false_positive,evidence")
     .is("outcome", null)
     .not("delivered_at", "is", null)
     .gte("delivered_at", since)
@@ -28,18 +28,23 @@ export async function closeDeliveryOutcomes(sb: SupabaseClient, now = new Date()
   report.scanned = rows.length;
   if (!rows.length) return report;
 
-  // Ação do registro ligada à entrega (A2: confirmação nascida do aviso).
+  // Ação do registro ligada à entrega (A2: a confirmação nasce do aviso e guarda `{ suggestion_id, channel }`).
+  // Uma ação desfeita vence uma executada para a mesma entrega.
   const linked = new Map<string, string>();
-  const ids = rows.map((r) => String(r.id));
-  for (let i = 0; i < ids.length; i += 200) {
+  const keep = (key: string, status: string) => {
+    if (status === "undone" || !linked.has(key)) linked.set(key, status);
+  };
+  const suggestionIds = [...new Set(rows.map((r) => r.suggestion_id).filter(Boolean).map(String))];
+  for (let i = 0; i < suggestionIds.length; i += 200) {
     const { data: actions } = await sb.from("agent_actions")
       .select("status,evidence_ref")
-      .in("evidence_ref->>delivery_id", ids.slice(i, i + 200));
+      .in("evidence_ref->>suggestion_id", suggestionIds.slice(i, i + 200));
     for (const action of (actions as any[]) ?? []) {
-      const deliveryId = action?.evidence_ref?.delivery_id;
-      if (deliveryId && (action.status === "undone" || !linked.has(deliveryId))) linked.set(String(deliveryId), String(action.status));
+      const ref = action?.evidence_ref ?? {};
+      if (ref.suggestion_id) keep(`${ref.suggestion_id}:${ref.channel ?? "whatsapp"}`, String(action.status));
     }
   }
+  const linkOf = (row: any) => linked.get(`${row.suggestion_id}:${row.channel}`) ?? null;
 
   const groups = new Map<DeliveryOutcome, string[]>();
   for (const row of rows) {
@@ -47,7 +52,7 @@ export async function closeDeliveryOutcomes(sb: SupabaseClient, now = new Date()
       channel: row.channel, status: row.status, delivered_at: row.delivered_at, acted_at: row.acted_at,
       interacted_at: row.interacted_at, action_taken: row.action_taken, user_feedback: row.user_feedback,
       false_positive: row.false_positive, app_feedback_action: row.evidence?.feedback?.action ?? null,
-      linked_action_status: linked.get(String(row.id)) ?? null,
+      linked_action_status: linkOf(row),
     }, now);
     if (!verdict) continue;
     const list = groups.get(verdict.outcome) ?? [];

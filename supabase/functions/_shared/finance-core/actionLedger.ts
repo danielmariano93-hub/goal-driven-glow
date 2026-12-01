@@ -72,6 +72,8 @@ export type AgentActionRecord = {
   entity_ref: { table_hint: string; id: string } | null;
   idempotency_key: string;
   pending_confirmation_id: string | null;
+  /** De onde veio a ação: o aviso que a propôs (`{ suggestion_id, channel }`), quando houver. */
+  evidence_ref: Record<string, unknown> | null;
   undo_until: string | null;
   executed_at: string;
 };
@@ -91,10 +93,11 @@ export function buildConfirmedActionRecord(args: {
   const entry = catalogEntry(action_kind);
   const reversible = entry.undo !== null && !entry.money_movement;
   const asObject = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null);
+  const proposedFrom = asObject(asObject(args.payload)?.evidence_ref);
   return {
     user_id: args.user_id,
     action_kind,
-    origin: args.origin ?? "user_request",
+    origin: args.origin ?? (proposedFrom ? "proactive" : "user_request"),
     level: "A1",
     status: "executed",
     summary: args.summary ? String(args.summary).slice(0, 280) : null,
@@ -103,6 +106,7 @@ export function buildConfirmedActionRecord(args: {
     entity_ref: entityRefFrom(args.result),
     idempotency_key: `confirmation:${args.confirmation_id}`,
     pending_confirmation_id: args.confirmation_id,
+    evidence_ref: proposedFrom,
     undo_until: reversible ? new Date(args.now.getTime() + UNDO_WINDOW_HOURS * 3_600_000).toISOString() : null,
     executed_at: args.now.toISOString(),
   };
