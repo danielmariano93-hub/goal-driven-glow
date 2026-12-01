@@ -5,6 +5,7 @@
 // Documento: docs/NINO_PILARES_COMUNICACAO_REFINAMENTO_TECNICO.md
 import type { FinancialSituation } from "./contracts.ts";
 import type { RecentDelivery } from "./repetition.ts";
+import { emptyPyramidUsage, pyramidGate, pyramidLevel, type PyramidUsage } from "../finance-core/communicationPyramid.ts";
 
 export const COMM_PILLARS_VERSION = "nino_comm_pillars.v1";
 
@@ -51,7 +52,7 @@ export function pillarOf(kind: string): Pillar {
  * Replay de 40 dias na conta dona: o check-in emocional foi o que mais gerou resposta em até 2h (9 de 16), e a cota
  * semanal de Organização o teria cortado quase pela metade.
  */
-export const ROUTINE_KINDS: ReadonlySet<string> = new Set(["emotional_checkin_due", "hb_cue_reminder", "hb_daily_recap", "hb_automaticity_due", "hb_streak_milestone", "hb_weekly_review"]);
+export const ROUTINE_KINDS: ReadonlySet<string> = new Set(["emotional_checkin_due", "emotional_checkin_event", "emotional_checkin_weekly", "hb_cue_reminder", "hb_daily_recap", "hb_automaticity_due", "hb_streak_milestone", "hb_weekly_review"]);
 export const isRoutine = (kind: string) => ROUTINE_KINDS.has(kind);
 
 /**
@@ -85,6 +86,8 @@ export const PILLAR_RULES: Record<Pillar, PillarRule> = {
 export type PillarUsage = {
   /** Mensagens de WhatsApp enviadas no dia local (todas, de qualquer pilar). */
   whatsappToday: number;
+  /** comm_pyramid.v1: mensagens do dia por nível da pirâmide (só quando a flag está ligada). */
+  pyramid?: PyramidUsage;
   today: Record<Pillar, number>;
   week: Record<Pillar, number>;
 };
@@ -93,6 +96,19 @@ const emptyCounts = (): Record<Pillar, number> => ({ proteger: 0, antecipar: 0, 
 
 export function emptyUsage(): PillarUsage {
   return { whatsappToday: 0, today: emptyCounts(), week: emptyCounts() };
+}
+
+/** Liga a pirâmide sobre o uso já calculado: conta o dia por nível (P0..P3). */
+export function withPyramid(usage: PillarUsage, recent: RecentDelivery[], now: Date): PillarUsage {
+  const counts = emptyPyramidUsage();
+  const today = localDay(now);
+  for (const row of recent) {
+    if (row.channel !== "whatsapp") continue;
+    const at = Date.parse(row.delivered_at);
+    if (!Number.isFinite(at) || at > now.getTime() || localDay(new Date(at)) !== today) continue;
+    counts[pyramidLevel({ kind: row.kind })] += 1;
+  }
+  return { ...usage, pyramid: counts };
 }
 
 const SP = "America/Sao_Paulo";
@@ -137,9 +153,11 @@ function reserveUnmet(pillar: Pillar, usage: PillarUsage): boolean {
   return used < reserve.count;
 }
 
-/** 0 = fura a fila; 1 = pilar com vaga reservada ainda não usada; 2 = disputa por pontuação. */
-export function pillarTier(situation: FinancialSituation, usage: PillarUsage): 0 | 1 | 2 {
+/** 0 = fura a fila; 1 = pilar com vaga reservada ainda não usada; 2 = disputa por pontuação; 3 = rotina (pirâmide). */
+export function pillarTier(situation: FinancialSituation, usage: PillarUsage): 0 | 1 | 2 | 3 {
   if (bypassesCap(situation)) return 0;
+  // Pirâmide: rotina (P3) só depois de tudo o que é orientação ou prazo.
+  if (usage.pyramid && pyramidLevelOf(situation) === "P3") return 3;
   return reserveUnmet(pillarOf(situation.communication_kind), usage) ? 1 : 2;
 }
 
@@ -151,12 +169,33 @@ export function orderByPillars(ranked: FinancialSituation[], usage: PillarUsage)
     .map((row) => row.situation);
 }
 
-export type PillarRound = { total: number; byPillar: Record<Pillar, number> };
-export const newPillarRound = (): PillarRound => ({ total: 0, byPillar: emptyCounts() });
+export type PillarRound = { total: number; byPillar: Record<Pillar, number>; byLevel?: PyramidUsage };
+export const newPillarRound = (): PillarRound => ({ total: 0, byPillar: emptyCounts(), byLevel: emptyPyramidUsage() });
+
+function pyramidLevelOf(situation: Pick<FinancialSituation, "severity" | "days_until" | "communication_kind">) {
+  return bypassesCap(situation) ? "P0" as const : pyramidLevel({ kind: situation.communication_kind, severity: situation.severity, days_until: situation.days_until });
+}
 
 /** Motivo de retenção do WhatsApp por teto diário ou cota do pilar; null = pode falar. */
 export function pillarGate(situation: FinancialSituation, usage: PillarUsage, round: PillarRound): string | null {
   if (bypassesCap(situation)) return null;
+  if (usage.pyramid) {
+    // comm_pyramid.v1: o teto diário vale por nível (P0 sempre sai; P1 cota própria; P2+P3 limite comum; P3 cede ao dia
+    // de prioridade). As cotas semanais dos pilares continuam valendo para o P2.
+    const level = pyramidLevelOf(situation);
+    const r = round.byLevel ?? emptyPyramidUsage();
+    const u = usage.pyramid;
+    const blocked = pyramidGate(level, { P0: u.P0 + r.P0, P1: u.P1 + r.P1, P2: u.P2 + r.P2, P3: u.P3 + r.P3 });
+    if (blocked) return blocked;
+    if (level !== "P2") return null;
+    const pillar = pillarOf(situation.communication_kind);
+    const max = PILLAR_RULES[pillar].max;
+    if (max) {
+      const used = (max.period === "day" ? usage.today[pillar] : usage.week[pillar]) + round.byPillar[pillar];
+      if (used >= max.count) return `pillar_quota_reached:${pillar}`;
+    }
+    return null;
+  }
   if (usage.whatsappToday + round.total >= WHATSAPP_DAILY_CAP) return "daily_cap_reached";
   if (isRoutine(situation.communication_kind)) return null;
   const pillar = pillarOf(situation.communication_kind);
@@ -170,5 +209,6 @@ export function pillarGate(situation: FinancialSituation, usage: PillarUsage, ro
 
 export function recordPillarPick(round: PillarRound, situation: FinancialSituation): void {
   round.total += 1;
+  if (round.byLevel) round.byLevel[pyramidLevelOf(situation)] += 1;
   if (!isRoutine(situation.communication_kind)) round.byPillar[pillarOf(situation.communication_kind)] += 1;
 }

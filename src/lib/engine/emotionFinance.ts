@@ -47,7 +47,13 @@ export interface EmotionCheckinRow {
   mood: number | string;
   emotion_key?: string | null;
   trigger_label?: string | null;
+  /** `money_mood.retro.v1` = preenchido de memória depois do dia: não entra na análise (viés de recordação). */
+  measurement_version?: string | null;
 }
+
+/** Check-in preenchido de memória: o gasto do dia contamina a lembrança da emoção (análise de 01/12/2026). */
+export const isRetroCheckin = (row: Pick<EmotionCheckinRow, "measurement_version">) =>
+  /\.retro\./.test(String(row.measurement_version ?? ""));
 
 export interface EmotionDriver {
   category_id: string | null;
@@ -246,7 +252,8 @@ export function buildEmotionEpisodes(input: EmotionFinanceInput): EmotionEpisode
   const seen = new Set<string>();
   const episodes: EmotionEpisode[] = [];
 
-  const sorted = [...input.checkins].sort((a, b) => dayOf(a.occurred_at).localeCompare(dayOf(b.occurred_at)));
+  const sorted = input.checkins.filter((row) => !isRetroCheckin(row))
+    .sort((a, b) => dayOf(a.occurred_at).localeCompare(dayOf(b.occurred_at)));
   for (const row of sorted) {
     const day = dayOf(row.occurred_at);
     if (!day || day < input.period.from || day > input.period.to) continue;

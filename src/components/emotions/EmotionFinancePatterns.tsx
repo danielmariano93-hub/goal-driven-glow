@@ -64,7 +64,7 @@ export function EmotionFinancePatterns() {
           .gte("occurred_at", from).lte("occurred_at", to)
           .order("occurred_at", { ascending: true }).order("id", { ascending: true })
           .range(a, b), { source: "transactions" }).then((data) => ({ data, error: null })),
-        supabase.from("emotional_checkins").select("occurred_at,mood,emotion_key,trigger_label")
+        supabase.from("emotional_checkins").select("occurred_at,mood,emotion_key,trigger_label,measurement_version")
           .gte("occurred_at", `${from}T00:00:00`).order("occurred_at", { ascending: false }).limit(400),
         supabase.from("categories").select("id,name"),
         supabase.from("credit_cards").select("closing_day"),

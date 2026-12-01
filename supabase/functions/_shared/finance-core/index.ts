@@ -2,6 +2,8 @@
 // Fonte canônica: src/lib/engine/<module>.ts (finance_contract.v4)
 export const FINANCE_CONTRACT_VERSION = "finance_contract.v4";
 export * from "./ledgerColumns.ts";
+export * from "./autonomyCatalog.ts";
+export * from "./communicationPyramid.ts";
 export * from "./metricsRegistry.ts";
 export * from "./facts.ts";
 export * from "./canonicalFacts.ts";

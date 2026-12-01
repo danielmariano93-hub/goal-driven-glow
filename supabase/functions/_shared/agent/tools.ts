@@ -2880,8 +2880,17 @@ async function log_emotional_checkin(ctx: ToolContext, args: {
     .gte("occurred_at", dayStart).lte("occurred_at", dayEnd)
     .order("occurred_at", { ascending: false }).limit(1).maybeSingle();
 
+  // emotional_checkin_event.v1 — se o Nino perguntou sobre uma compra nas últimas 6 h, o registro fica ligado a ela.
+  const { data: eventAsk } = await ctx.sb.from("pending_proactive_suggestions")
+    .select("evidence,created_at").eq("user_id", ctx.user_id).eq("kind", "emotional_checkin_event")
+    .gte("created_at", new Date(Date.now() - 6 * 3600000).toISOString())
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const eventTransactionId = typeof (eventAsk as any)?.evidence?.transaction_id === "string"
+    ? String((eventAsk as any).evidence.transaction_id) : null;
+
   const payload: Record<string, unknown> = {
     user_id: ctx.user_id,
+    ...(eventTransactionId ? { transaction_id: eventTransactionId, context_key: "purchase_event" } : {}),
     mood: option.mood,
     emotion_key: option.key,
     trigger_label: option.label,
@@ -3062,7 +3071,7 @@ async function get_emotion_finance_patterns(
   const [{ txs, names }, checkinsResult, cardsResult] = await Promise.all([
     loadTxAndCategories(ctx, period.from, period.to),
     ctx.sb.from("emotional_checkins")
-      .select("occurred_at,mood,emotion_key,trigger_label")
+      .select("occurred_at,mood,emotion_key,trigger_label,measurement_version")
       .eq("user_id", ctx.user_id)
       .gte("occurred_at", `${period.from}T00:00:00`)
       .order("occurred_at", { ascending: false })
