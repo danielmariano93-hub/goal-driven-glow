@@ -19,6 +19,8 @@ import { refreshBehaviorHypotheses } from "../_shared/agent/core/BehaviorService
 import { generateAdvisorReviews } from "../_shared/agent/core/AdvisorReviewServiceV2.ts";
 import { runMultiFinanceProactive, type MultiFinanceRunResult } from "../_shared/proactive/pipeline.ts";
 import { safeEqual } from "../_shared/security/secrets.ts";
+import { isEnabled } from "../_shared/agent/core/FeatureFlags.ts";
+import { closeDeliveryOutcomes } from "../_shared/proactive/deliveryOutcomes.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -295,6 +297,17 @@ Deno.serve(async (req) => {
     });
   }
 
+  // delivery_outcome.v1 — uma vez por dia (07h UTC = 04h em São Paulo), fecha o resultado das entregas vencidas.
+  // Lote global e só de medição: classifica, não envia nada. Falha aqui nunca derruba o tick.
+  let deliveryOutcomes: unknown = null;
+  if (!selfMode && !dryRun && isAdmin && (body?.close_outcomes === true || new Date().getUTCHours() === 7)) {
+    try {
+      if (await isEnabled("delivery_outcomes_v1")) deliveryOutcomes = await closeDeliveryOutcomes(sb);
+    } catch (error) {
+      deliveryOutcomes = { error: stageError("delivery_outcomes", error) };
+    }
+  }
+
   const durationMs = Date.now() - startedAt;
 
   // Rotação justa: registra a rodada para a próxima seleção priorizar quem
@@ -324,6 +337,7 @@ Deno.serve(async (req) => {
     dry_run: dryRun,
     stages,
     duration_ms: durationMs,
+    delivery_outcomes: deliveryOutcomes,
     results,
   });
 });
