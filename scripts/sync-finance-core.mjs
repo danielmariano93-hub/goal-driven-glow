@@ -22,6 +22,7 @@ export const FINANCE_CORE_MODULES = [
   "ledgerColumns",
   "autonomyCatalog",
   "actionLedger",
+  "deliveryOutcome",
   "communicationPyramid",
   "metricsRegistry",
   "facts",

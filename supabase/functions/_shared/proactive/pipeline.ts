@@ -36,6 +36,7 @@ import { applyUserModel } from "./userModel.ts";
 import { loadCardCycles, loadDataQuality, loadDiscoveryInputs, loadDismissedTopics, loadContextAnswers, loadDeliveredWeekendForecasts, loadNudgeGoals, loadNudgeTransactions, loadPriorityEvents, loadRecentDeliveries, loadUserModel } from "./profileLoaders.ts";
 import { applyLearningAdjustment, learnFromPriorityEvents, mergeLearning, withoutDismissed } from "./priorityLearning.ts";
 import { buildPriorityFeed, writePriorityFeed } from "./priorityFeed.ts";
+import { loadDeliveryOutcomeEvents } from "./deliveryOutcomes.ts";
 import { reminderSituations, isReminderHour } from "./reminders.ts";
 import { coveredByDueReminders } from "./dueReminders.ts";
 import { discoverySituation, isDiscoveryHour } from "./featureDiscovery.ts";
@@ -315,7 +316,14 @@ export async function runMultiFinanceProactive(
     loadUserModel(sb, userId, ctx.as_of).catch(() => null),
     // Leitura apenas: a simulação (persist=false) também respeita a janela.
     loadRecentDeliveries(sb, userId).catch(() => []),
-    loadPriorityEvents(sb, userId).catch(() => []),
+    // delivery_outcome.v1: o resultado das entregas (WhatsApp e app) entra no mesmo aprendizado do card da Home.
+    Promise.all([
+      loadPriorityEvents(sb, userId).catch(() => []),
+      import("../agent/core/FeatureFlags.ts")
+        .then((m) => m.isEnabled("delivery_outcomes_v1", userId))
+        .then((on) => on ? loadDeliveryOutcomeEvents(sb, userId) : [])
+        .catch(() => []),
+    ]).then(([home, deliveries]) => [...home, ...deliveries]),
     loadDismissedTopics(sb, userId).catch(() => [] as string[]),
     // Aviso matinal só é avaliado de manhã (economiza a leitura no resto do dia).
     isWeekdayNudgeWindow(new Date()) ? loadNudgeTransactions(sb, userId, ctx.as_of).catch(() => []) : Promise.resolve([]),

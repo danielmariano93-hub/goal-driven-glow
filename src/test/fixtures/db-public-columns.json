@@ -1236,6 +1236,8 @@
 "narrative_latency_ms",
 "narrative_mode",
 "narrative_model",
+"outcome",
+"outcome_at",
 "reason",
 "status",
 "suggestion_id",
