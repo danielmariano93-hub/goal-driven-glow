@@ -66,6 +66,7 @@ const Recorrencias = lazyRoute(() => import("./pages/Recorrencias"));
 const Compromissos = lazyRoute(() => import("./pages/Compromissos"));
 const Desafios = lazyRoute(() => import("./pages/Desafios"));
 const Notificacoes = lazyRoute(() => import("./pages/Notificacoes"));
+const NinoFez = lazyRoute(() => import("./pages/NinoFez"));
 const CobrancasRecebidas = lazyRoute(() => import("./pages/CobrancasRecebidas"));
 const Cartoes = lazyRoute(() => import("./pages/Cartoes"));
 const Assessor = lazyRoute(() => import("./pages/Assessor"));
@@ -200,6 +201,7 @@ const App = () => (
                 <Route path="compromissos" element={<Compromissos />} />
                 <Route path="desafios" element={<Desafios />} />
                 <Route path="notificacoes" element={<Notificacoes />} />
+                <Route path="nino-fez" element={<NinoFez />} />
                 <Route path="cobrancas" element={<CobrancasRecebidas />} />
                 <Route path="cartoes" element={<Cartoes />} />
                 <Route path="assessor" element={<Assessor />} />

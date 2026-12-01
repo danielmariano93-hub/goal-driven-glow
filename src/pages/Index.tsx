@@ -8,6 +8,7 @@ import { RitmoUnificadoCard } from "@/components/home/RitmoUnificadoCard";
 import { GuideHomeCards } from "@/components/guide/GuideHomeCards";
 import { QuickActions } from "@/components/home/QuickActions";
 import { NinoGuidanceSection } from "@/components/home/NinoGuidanceSection";
+import { NinoFezCard } from "@/components/home/NinoFezCard";
 import { todayISO } from "@/lib/engine/facts";
 import { EmotionalCheckinCard } from "@/components/home/EmotionalCheckinCard";
 import { PrevisaoFechamentoCard } from "@/components/home/PrevisaoFechamentoCard";
@@ -113,6 +114,8 @@ export default function Index() {
         retrying={homeIntelligence.isFetching}
         onRetry={() => void homeIntelligence.refetch()}
       />
+
+      <NinoFezCard />
 
       <ResumoPeriodoCard
         cashBridge={snap?.cashBridge ?? null}
