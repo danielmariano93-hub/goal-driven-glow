@@ -146,7 +146,8 @@ function financialQuery(task: FinancialQueryTaskV3, now: Date): FinancialReadSem
   // Conta sobre períodos: cada período vira UM total (sem série nem quebra temporal); a conta é do código.
   const combine = task.combine && task.operation !== "compare" ? task.combine : null;
   const groupBy = combine ? task.group_by.filter((d) => !["month", "day", "week", "quarter"].includes(d)) : [...task.group_by];
-  const operation = combine && !groupBy.length && ["value", "sum", "trend", "breakdown", "rank"].includes(task.operation)
+  const flowMetric = task.metric === "expense_amount" || task.metric === "income_amount";
+  const operation = combine && flowMetric && !groupBy.length && ["value", "sum", "trend", "breakdown", "rank"].includes(task.operation)
     ? "sum"
     : coherentOperation(task.operation, groupBy);
   return {

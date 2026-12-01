@@ -105,3 +105,19 @@ describe("combine flui do interpretador ao contrato", () => {
     expect(again?.financial_read?.queries[0].combine).toBe("sum");
   });
 });
+
+describe("sobrou ou faltou no acumulado (H08)", () => {
+  const snap = (id: string, income: number, expense: number) => ({ query_id: id, engine: "get_financial_snapshot", status: "ok", result: { available_today: 9999, current_month_income: income, current_month_expense: expense, daily_pace: 10, typical_daily_pace: 10 } });
+  const base = {
+    labels: { a: "agosto", b: "setembro", c: "outubro" }, periodOrder: ["agosto", "setembro", "outubro"], comparison_intent: false,
+  };
+  it("soma o resultado de cada mês (receitas − gastos), nunca o saldo disponível", () => {
+    const text = multiPeriodText({ ...base, outcomes: [snap("a", 5200, 2622.81), snap("b", 5200, 2700), snap("c", 5200, 2500)], combine: "sum" })!;
+    expect(text.split("\n")[0]).toBe("*No acumulado dos três períodos, sobrou R$ 7.777,19* (receitas menos gastos de cada um).");
+    expect(text).not.toContain("R$ 29.997");
+  });
+  it("faltou quando o acumulado é negativo", () => {
+    const text = multiPeriodText({ ...base, outcomes: [snap("a", 1000, 1500), snap("b", 1000, 1200), snap("c", 1000, 900)], combine: "sum" })!;
+    expect(text.split("\n")[0]).toContain("faltou R$ 600,00");
+  });
+});

@@ -695,6 +695,7 @@ export async function runSemanticTurn(
     const result = periodCombineResult({ outcomes: multiOutcomes, labels: multiPeriod.labels, periodOrder: multiPeriod.periods.map((p) => p.label) }, combineOp);
     if (result) {
       const extra = [{ id: "c_period_combine", query_id: "multi_period_combine", type: "money", value: result.value, label: combineOp === "sum" ? "sum_of_periods" : "average_of_periods", rank: null, engine: "period_calculator.v1" }];
+      if (result.value < 0) extra.push({ id: "c_period_combine_abs", query_id: "multi_period_combine", type: "money", value: Math.abs(result.value), label: "sum_of_periods", rank: null, engine: "period_calculator.v1" });
       if (combineOp === "average") extra.push({ id: "c_period_combine_total", query_id: "multi_period_combine", type: "money", value: result.total, label: "sum_of_periods", rank: null, engine: "period_calculator.v1" });
       claims = { ...claims, claims: [...claims.claims, ...extra] as typeof claims.claims };
     }
