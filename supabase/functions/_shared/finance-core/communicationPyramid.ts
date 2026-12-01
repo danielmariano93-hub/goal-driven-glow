@@ -19,7 +19,7 @@ export const P1_DAILY_CAP = 2;
 export const SHARED_DAILY_CAP = 3;
 
 /** Kinds que sempre são P0, independentemente de prazo. */
-const ALWAYS_P0 = new Set(["debt_overdue", "duplicate_expense", "suspicious_charge", "action_receipt", "action_undo_reminder"]);
+const ALWAYS_P0 = new Set(["debt_overdue", "duplicate_expense", "duplicate_charge", "suspicious_charge", "action_receipt", "action_undo_reminder"]);
 const PROTECT = new Set([
   "bill_due_reminder", "card_bill_pressure", "card_closing_soon", "debt_due_soon", "debt_installment_due",
   "debt_overdue", "forgotten_bill", "cash_flow_imbalance", "upcoming_cash_pressure",

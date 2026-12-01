@@ -6,6 +6,7 @@ export * from "./autonomyCatalog.ts";
 export * from "./actionLedger.ts";
 export * from "./deliveryOutcome.ts";
 export * from "./proposedAction.ts";
+export * from "./chargeEvents.ts";
 export * from "./communicationPyramid.ts";
 export * from "./metricsRegistry.ts";
 export * from "./facts.ts";
