@@ -13,6 +13,7 @@ import { expenseGoalNote } from "../../spendingGoals/runtime.ts";
 import { localDate } from "../../finance-core/ninoClock.ts";
 import { buildActionReceipt, type ActionReceipt } from "./ReceiptBuilder.ts";
 import { unprovenMessage } from "./PersistenceProof.ts";
+import { recordConfirmedAction } from "./ActionLedger.ts";
 
 export type ConfirmOutcome = {
   ok: boolean;
@@ -108,6 +109,8 @@ export async function confirmAndBuildReceipt(
     };
   }
 
+  // agent_actions.v1: registra o que foi feito e a confiança por tipo de ação (best effort, teto curto).
+  await recordConfirmedAction(sb, pending, execution.result);
   const context = await resolveReceiptContext(sb, pending.user_id, pending.payload, execution.result);
   const receipt = buildActionReceipt(pending.kind, { ...(pending.payload as any ?? {}), ...(execution.result ?? {}) }, context);
   // spending_goals.v1 — depois do gasto, onde ele pesou (submeta e meta). Nunca

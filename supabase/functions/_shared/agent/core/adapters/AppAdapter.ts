@@ -12,6 +12,7 @@ import type { HandleTurnResult } from "../AgentCore.ts";
 import { evaluate as evaluatePolicy } from "../PolicyEngine.ts";
 import { routeIntent } from "../IntentRouter.ts";
 import { confirmAndBuildReceipt } from "../ConfirmAndReceipt.ts";
+import { recordRejectedConfirmation } from "../ActionLedger.ts";
 import { findBulkPending, executeBulkPending } from "../BulkEntry.ts";
 
 import { hasExplicitChartIntent, isContextualChartFollowup } from "../../../intelligence/chartIntent.ts";
@@ -89,6 +90,7 @@ export async function handleAppAction(args: {
     reply = "Não encontrei nada pendente. Me conte o que você quer registrar.";
   } else if (args.action === "cancel") {
     await sb.from("pending_confirmations").update({ status: "cancelled" } as any).eq("id", pending.id);
+    await recordRejectedConfirmation(sb, { kind: pending.kind, user_id: args.user_id });
     reply = "Combinado, cancelei este pedido.";
   } else {
     const outcome = await confirmAndBuildReceipt(sb, {

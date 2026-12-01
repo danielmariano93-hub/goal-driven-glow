@@ -8,6 +8,7 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { findPending, confirmationExecutor, type PendingRow } from "./PendingConfirmations.ts";
 import { confirmAndBuildReceipt } from "./ConfirmAndReceipt.ts";
+import { recordRejectedConfirmation } from "./ActionLedger.ts";
 import { applyAmountCorrection, correctionReply, parseAmountCorrection } from "./DraftCorrection.ts";
 import { classifyConfirmationAct, type ConfirmationAct } from "./ConfirmationVocabulary.ts";
 
@@ -165,6 +166,7 @@ export async function runConfirmationFastPath(
       .eq("id", row.id).eq("status", "pending")
       .select("id");
     const first = Array.isArray(cancelled) ? cancelled.length > 0 : !!cancelled;
+    if (first) await recordRejectedConfirmation(sb, { kind: row.kind, user_id: row.user_id });
     return {
       handled: true,
       reply: first
