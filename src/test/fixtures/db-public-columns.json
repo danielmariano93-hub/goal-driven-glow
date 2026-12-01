@@ -2919,6 +2919,19 @@
 "status",
 "title"
 ],
+"nino_activity_feed": [
+"action_kind",
+"amount",
+"at",
+"can_undo",
+"entity_ref",
+"id",
+"label",
+"origin",
+"status",
+"undo_until",
+"user_id"
+],
 "nino_behavioral_events": [
 "created_at",
 "dedup_key",

@@ -46,7 +46,7 @@ Cada linha é um PR. "Pronto quando" é o critério de aceite; a métrica é col
 
 | PR | Entrega | Bandeira | Pronto quando |
 |---|---|---|---|
-| **B1** | **Motores de fundo registram o que fazem**: `category-engine` (categoria aplicada), aluguel previsto e folha geram linha em `agent_actions` (origem `background`, A2, desfazer por versão) | `autonomy_v1` | Toda escrita automática aparece no registro |
+| **B1** | **Motores de fundo visíveis, sem escrita extra**: visão `nino_activity_feed` (`security_invoker`) junta `agent_actions` + `category_decisions` (categoria aplicada pelo motor, com a anterior para desfazer) + aporte de folha e aluguel previsto (`transactions.external_id`). Os motores já deixavam rastro; duplicar em `agent_actions` só somaria E/S | — | Toda escrita automática aparece na leitura (medido: 33 categorizações, 1 aluguel, 1 aporte em 30 dias; 13 ms) |
 | **B2** | **Função `agent-action`**: listar (paginado), desfazer por `action_id` (confere a versão da entidade, falha fechado), recusar sugestão | `autonomy_v1` | Desfazer idempotente; teste de concorrência |
 | **B3** | **Tela "O que o Nino fez"** (proposta visual primeiro): lista do dia/semana, motivo, desfazer em 24 h | `autonomy_v1` | Você consegue desfazer uma categorização pelo app |
 | **B4** | **Primeiras ações A2**: aplicar a categoria sugerida (as 11 em revisão) e marcar conta fixa como paga quando o lançamento bate; recibo com "desfazer" no WhatsApp; "desfazer" vira palavra reconhecida no `ConfirmationVocabulary` | `autonomy_a2` | Taxa de desfazer < 5% em 2 semanas |
