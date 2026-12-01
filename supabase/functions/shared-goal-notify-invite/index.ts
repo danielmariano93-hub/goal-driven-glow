@@ -37,11 +37,11 @@ Deno.serve(async (req) => {
 
   const { data: goal, error: goalErr } = await userSb
     .from("shared_goals")
-    .select("id,title,target_amount,owner_user_id")
+    .select("id,title,target_amount,created_by")
     .eq("id", goalId)
     .maybeSingle();
   if (goalErr || !goal) return h.fail("goal_not_found", 404);
-  if (goal.owner_user_id !== user.id) return h.fail("not_owner", 403);
+  if (goal.created_by !== user.id) return h.fail("not_owner", 403);
 
   const svc = createClient(SUPABASE_URL, SERVICE_ROLE, {
     auth: { persistSession: false, autoRefreshToken: false },

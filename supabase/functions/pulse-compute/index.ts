@@ -72,7 +72,7 @@ Deno.serve(async (req) => {
       sb.from("credit_card_installments").select("id,credit_card_id,competence_month,amount,status,absorbed_by_statement_id,legacy_transaction_id").eq("user_id", userId),
       sb.from("debt_payments").select("debt_id,paid_at,amount,amount_applied,installments_covered").eq("user_id", userId).gte("paid_at", cutoff90),
       sb.from("pending_confirmations").select("id,status,created_at").eq("user_id", userId).eq("status", "pending"),
-      sb.from("category_spending_goals").select("id,computed_limit,fixed_limit,active").eq("user_id", userId).eq("active", true),
+      sb.from("category_spending_goals").select("id,computed_limit,fixed_limit,status").eq("user_id", userId).eq("status", "active"),
     ]);
 
     const failedRead = [txsR,accountsR,cardsR,goalsR,debtsR,contribR,emoR,recR,invR,snapR,stmtR,instR,debtPayR,pendingR,catGoalsR]
