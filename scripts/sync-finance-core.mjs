@@ -24,6 +24,7 @@ export const FINANCE_CORE_MODULES = [
   "actionLedger",
   "deliveryOutcome",
   "proposedAction",
+  "chargeEvents",
   "communicationPyramid",
   "metricsRegistry",
   "facts",

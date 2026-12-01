@@ -33,6 +33,8 @@ export const OPERATIONAL_KINDS = new Set<string>([
   "hb_streak_milestone",
   "hb_weekly_review",
   "duplicate_expense",
+  // Cobrança duplicada (charge_events.v1): valor, datas e origens SÃO o conteúdo; a ação pronta vai no fim.
+  "duplicate_charge",
   // Previsão/fechamento do fim de semana e aviso por dia da semana: os números
   // (faixa, projeção, quanto cabe) SÃO o conteúdo. A camada de linguagem limita o
   // tom "behavior" a 2 números e apagaria a projeção; o texto sai como o motor calculou.

@@ -15,7 +15,7 @@ export const PILLARS: readonly Pillar[] = ["proteger", "antecipar", "metas", "or
 const PROTEGER = [
   "bill_due_reminder", "card_bill_pressure", "card_closing_soon", "debt_due_soon", "debt_installment_due",
   "debt_overdue", "forgotten_bill", "cash_flow_imbalance", "upcoming_cash_pressure",
-  "recurring_commitment_pressure", "expected_recurring_payment",
+  "recurring_commitment_pressure", "expected_recurring_payment", "duplicate_charge",
 ];
 const ANTECIPAR = [
   "weekday_spending_risk", "weekend_spending_risk", "spending_goal_weekend", "month_phase_spending_risk",

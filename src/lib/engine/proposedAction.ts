@@ -72,7 +72,36 @@ function debtPaymentAction(situation: SituationLike, today: string): ProposedAct
   };
 }
 
+/**
+ * Cobrança duplicada (`charge_events.v1`) → "se for repetido, responda sim que eu excluo". Exclui só o lançamento mais
+ * novo, com a versão conferida (se mudou depois do aviso, a exclusão falha e nada é apagado).
+ */
+function duplicateChargeAction(situation: SituationLike): ProposedAction | null {
+  const dup = (situation.evidence?.duplicate ?? null) as Record<string, unknown> | null;
+  if (!dup || typeof dup.id !== "string" || !dup.id) return null;
+  const amount = Number(dup.amount);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const value = formatBRL(amount);
+  const day = String(dup.occurred_at ?? "").slice(0, 10);
+  const dm = day ? `${day.slice(8, 10)}/${day.slice(5, 7)}` : "";
+  return {
+    version: PROPOSED_ACTION_VERSION,
+    action_kind: "transaction.delete",
+    confirmation_kind: "transaction_delete",
+    payload: {
+      transaction_id: dup.id,
+      expected_version: Number(dup.version ?? 1) || 1,
+      scope: "one",
+      before: { description: dup.description ?? dup.merchant_name ?? null, amount, occurred_at: day || null },
+    },
+    summary: `Excluir o lançamento repetido de ${value}${dm ? ` em ${dm}` : ""}.`,
+    confirm_text: `Se for repetido, responda *sim* que eu excluo o lançamento de ${value}${dm ? ` de ${dm}` : ""}. Se foram duas compras, é só ignorar.`,
+    expires_hours: 12,
+  };
+}
+
 export function proposeActionFor(situation: SituationLike, today: string): ProposedAction | null {
   if (DEBT_KINDS.has(situation.kind)) return debtPaymentAction(situation, today);
+  if (situation.kind === "duplicate_charge") return duplicateChargeAction(situation);
   return null;
 }

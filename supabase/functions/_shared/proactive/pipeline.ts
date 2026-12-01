@@ -37,6 +37,7 @@ import { loadCardCycles, loadDataQuality, loadDiscoveryInputs, loadDismissedTopi
 import { applyLearningAdjustment, learnFromPriorityEvents, mergeLearning, withoutDismissed } from "./priorityLearning.ts";
 import { buildPriorityFeed, writePriorityFeed } from "./priorityFeed.ts";
 import { loadDeliveryOutcomeEvents } from "./deliveryOutcomes.ts";
+import { chargeEventSituations, loadRecentCharges } from "./chargeEventSituations.ts";
 import { reminderSituations, isReminderHour } from "./reminders.ts";
 import { coveredByDueReminders } from "./dueReminders.ts";
 import { discoverySituation, isDiscoveryHour } from "./featureDiscovery.ts";
@@ -413,6 +414,18 @@ export async function runMultiFinanceProactive(
       !(situation.communication_kind === "expected_recurring_payment" && (situation.days_until ?? 99) <= 1));
   }
   refined.push(...reminders);
+  // charge_events.v1 (A3) — gatilho por acontecimento: cobrança duplicada que acabou de entrar (piloto por bandeira).
+  const eventsOn = await import("../agent/core/FeatureFlags.ts")
+    .then((m) => m.isEnabled("proactive_events_v1", userId))
+    .catch(() => false);
+  if (eventsOn) {
+    const charges = await loadRecentCharges(sb, userId, ctx.as_of).catch((error) => {
+      console.warn("[proactive] charge events skipped", String((error as Error)?.message ?? error).slice(0, 160));
+      return [];
+    });
+    const knownCharges = new Set(refined.map((situation) => situation.fingerprint));
+    refined.push(...chargeEventSituations(charges, ctx, new Date()).filter((situation) => !knownCharges.has(situation.fingerprint)));
+  }
   // nino_benefit_alerts.v1 — Ticket Alimentação: avisa quando a projeção muda (estado novo = aviso novo).
   if (isBenefitAlertWindow(new Date())) {
     const benefitState = await loadBenefitState(sb, userId, ctx.as_of).catch(() => null);
