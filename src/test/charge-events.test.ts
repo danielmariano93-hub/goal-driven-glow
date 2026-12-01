@@ -81,7 +81,10 @@ describe("ligações do A3 (contrato estático)", () => {
   const read = (p: string) => readFileSync(p, "utf8");
   it("pipeline só roda com a bandeira da pessoa e nunca derruba a rodada", () => {
     const src = read("supabase/functions/_shared/proactive/pipeline.ts");
-    expect(src).toMatch(/isEnabled\("proactive_events_v1", userId\)/);
+    expect(src).toMatch(/flagOn\("proactive_events_v1"\)/);
+    // A bandeira forçada só vale em simulação (persist=false): nunca liga nada de verdade.
+    expect(src).toMatch(/const forced = new Set\(persist \? \[\] : \(opts\.forceFlags \?\? \[\]\)\)/);
+    expect(src).toMatch(/m\.isEnabled\(name as never, userId\)/);
     expect(src).toMatch(/loadRecentCharges\(sb, userId, ctx\.as_of\)\.catch/);
   });
   it("catálogo libera WhatsApp e o texto não passa pela camada de linguagem", () => {

@@ -7,6 +7,8 @@ import { runOrchestrator, service } from "../_shared/agent/orchestrator.ts";
 import { aiEndpoint, aiJsonHeaders, resolveAiProvider } from "../_shared/ai-runtime.ts";
 import { safeEqual } from "../_shared/security/secrets.ts";
 import { runJobTick } from "../_shared/synthetic/worker.ts";
+import { runMultiFinanceProactive } from "../_shared/proactive/pipeline.ts";
+import { PROACTIVE_EVENTS_SUITE, PROACTIVE_EVENT_SCENARIOS, evaluateProactiveEvent, seedRows, type ProactiveEventScenario } from "../_shared/synthetic/proactiveEvents.ts";
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, x-client-info, apikey, content-type, x-synthetic-token" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, "content-type": "application/json", "cache-control": "no-store" } });
@@ -116,6 +118,29 @@ export async function cleanupTxs(sb: any, userId: string, since: string) {
 
 export { personaUser, paraphrase };
 
+/** Cenário de acontecimento (A4): semeia no sandbox, simula o pipeline (nada é enviado nem gravado) e limpa. */
+export async function runProactiveEventScenario(sb: any, userId: string, scenario: ProactiveEventScenario, now: Date) {
+  const { data: account } = await sb.from("accounts").select("id").eq("user_id", userId).limit(1).maybeSingle();
+  if (!account?.id) return { scenario_id: scenario.id, verdict: "fail", why: "persona sem conta", situations: [] };
+  const { data: inserted, error } = await sb.from("transactions").insert(seedRows(scenario, userId, account.id, now)).select("id");
+  if (error) return { scenario_id: scenario.id, verdict: "fail", why: `semeadura falhou: ${String(error.message).slice(0, 120)}`, situations: [] };
+  const ids = ((inserted as any[]) ?? []).map((r) => r.id);
+  try {
+    const started = Date.now();
+    const result = await runMultiFinanceProactive(sb, userId, {
+      persist: false, channels: ["whatsapp", "app"], now,
+      forceFlags: ["proactive_events_v1", "comm_pillars_v1", "comm_pyramid_v1", "proactive_actions_v1"],
+    });
+    const situations = ((result.preview as any)?.situations ?? []) as any[];
+    const verdict = evaluateProactiveEvent(scenario, situations);
+    const relevant = situations.filter((s) => s.kind === scenario.expect.kind)
+      .map((s) => ({ kind: s.kind, level: s.level, body: s.body, proposed_action: s.proposed_action, decisions: s.decisions }));
+    return { scenario_id: scenario.id, persona_id: scenario.persona, ...verdict, latency_ms: Date.now() - started, situations: relevant };
+  } finally {
+    if (ids.length) await sb.from("transactions").delete().eq("user_id", userId).in("id", ids);
+  }
+}
+
 export async function handle(req: Request, opts: HandlerOptions = {}): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
@@ -151,6 +176,36 @@ export async function handle(req: Request, opts: HandlerOptions = {}): Promise<R
   if (action === "run_finish") {
     const { error } = await sb.from("synthetic_runs").update({ summary: body.summary ?? {}, finished_at: new Date().toISOString() }).eq("id", body.run_id);
     return error ? json({ error: error.message }, 500) : json({ ok: true });
+  }
+
+  if (action === "proactive_events") {
+    // Rodada de cenários de acontecimento; com `record: true` vira uma rodada registrada (git_sha) como as de conversa.
+    const only = Array.isArray(body.scenarios) ? new Set(body.scenarios.map(String)) : null;
+    const reps = Math.max(1, Math.min(3, Number(body.reps ?? 1)));
+    const now = body.now ? new Date(String(body.now)) : new Date();
+    const results: any[] = [];
+    for (const scenario of PROACTIVE_EVENT_SCENARIOS.filter((s) => !only || only.has(s.id))) {
+      const userId = await personaUser(sb, scenario.persona);
+      for (let rep = 1; rep <= reps; rep++) {
+        results.push(userId
+          ? { ...(await runProactiveEventScenario(sb, userId, scenario, now)), rep }
+          : { scenario_id: scenario.id, verdict: "fail", why: "persona_not_sandbox", rep });
+      }
+    }
+    const passed = results.filter((r) => r.verdict === "pass").length;
+    const summary = { suite: PROACTIVE_EVENTS_SUITE, total: results.length, passed, rate: results.length ? passed / results.length : 0 };
+    if (body.record === true) {
+      const { data: run } = await sb.from("synthetic_runs").insert({ label: `eventos proativos (${PROACTIVE_EVENTS_SUITE})`, suite: "synthetic", git_sha: body.git_sha ?? Deno.env.get("NINO_BUILD_SHA") ?? null, config: { suite: PROACTIVE_EVENTS_SUITE, reps } }).select("id").single();
+      if (run?.id) {
+        await sb.from("synthetic_results").insert(results.map((r) => ({
+          run_id: run.id, scenario_id: r.scenario_id, persona_id: r.persona_id ?? null, rep: r.rep, area: "proactive_events",
+          verdict: r.verdict, layers: { situations: r.situations ?? [] }, why: r.why, turns: [], replies: [], latency_ms: r.latency_ms ?? null,
+        })));
+        await sb.from("synthetic_runs").update({ summary, finished_at: new Date().toISOString() }).eq("id", run.id);
+        (summary as any).run_id = run.id;
+      }
+    }
+    return json({ summary, results });
   }
 
   if (action === "tick") {
