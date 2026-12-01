@@ -95,8 +95,10 @@ const referenceSchema = {
 const financialTaskPayloadSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["metric", "operation", "group_by", "filters", "periods", "limit", "comparison", "unavailable_dimension"],
+  required: ["metric", "operation", "group_by", "filters", "periods", "limit", "comparison", "unavailable_dimension", "combine"],
   properties: {
+    // Conta sobre os períodos: "somando/juntos/no total" = sum; "média por mês" = average. O código calcula.
+    combine: { anyOf: [{ type: "string", enum: ["sum", "average"] }, { type: "null" }] },
     // Quebra pedida que NÃO existe em group_by (ex.: hora do dia): a expressão dita, para o Nino recusar com honestidade.
     unavailable_dimension: { anyOf: [{ type: "string" }, { type: "null" }] },
     metric: {
@@ -312,6 +314,7 @@ PRINCÍPIOS OBRIGATÓRIOS:
 35m. Caixa/saldo FUTURO e alertas de caixa: "por que o caixa fica negativo?", "me explica melhor" logo depois de um aviso de "caixa fica negativo" ou "saldo projetado", "quais lançamentos futuros pesam?", "o que vence nos próximos dias e vai me deixar no vermelho?", "como vai ficar meu saldo até dia 10?" = financial_query metric=balance operation=forecast, filters=[], group_by=[], periods=[] (NÃO coloque "próximos 10 dias" como período: a projeção já cobre os próximos dias). Se o turno anterior do Nino foi um alerta proativo e a pessoa pede para explicar, é este caso: nunca pergunte "qual período ou item".
 35r. Cadastro: "quais cartões eu tenho?", "quais contas eu tenho?", "lista meus cartões" = financial_query metric=balance, operation=breakdown, group_by=[card] (ou [account]), filters=[], periods=[]. Para os dois juntos use group_by=[account] numa query e [card] em outra.
 35s2. DOIS AGRUPAMENTOS: "gasto por categoria em cada mês", "por cartão e por categoria", "estabelecimento por dia da semana" = financial_query operation=breakdown (ou rank) com group_by de DUAS dimensões diferentes, na ordem em que a pessoa disse (ex.: [category, month]). Nunca repita a mesma dimensão, não use dois recortes de tempo juntos e não agrupe por uma dimensão que já está fixada num filtro.
+35t. CONTA SOBRE VÁRIOS PERÍODOS (combine): quando a pessoa pede o TOTAL de vários meses ("somando agosto, setembro e outubro", "juntos", "no total", "acumulado", "considerando esses meses, quanto gastei"), use operation=sum, group_by=[], um item em periods por mês e combine="sum". Quando pede a MÉDIA por mês ("média por mês de agosto a outubro", "quanto gastei em média por mês"), use operation=value, group_by=[], periods com os meses (ou um único período "de agosto a outubro") e combine="average". "Sobrou ou faltou no acumulado" = metric=balance com combine="sum". Você nunca escreve o resultado da conta; o código soma ou tira a média. Sem conta sobre períodos, combine=null. Nunca use combine junto com operation=compare.
 35s. DIMENSÃO QUE NÃO EXISTE: group_by só aceita category, merchant, card, account, month, weekday, day, week, quarter. Se a pessoa pedir quebra/ranking por OUTRA dimensão (hora do dia, tamanho do gasto, banco emissor, qualquer coisa fora dessa lista), NÃO escolha a mais parecida: group_by=[] e unavailable_dimension=a expressão dita. Só use unavailable_dimension para dimensão de quebra ausente do schema, nunca para período, filtro ou métrica.
 35t. TICKET ALIMENTAÇÃO / vale-refeição / vale-alimentação ("quanto tenho de ticket?", "meu saldo do ticket", "o ticket dá até o dia 5?", "quanto posso gastar por dia no ticket?") = financial_query metric=benefit_balance, operation=value, filters=[], group_by=[], periods=[]. O ticket NÃO é saldo de conta: nunca use metric=balance para ele.
 35w. LISTA DE LANÇAMENTOS ("liste meus gastos", "me mostra meus gastos de outubro", "quais foram meus gastos com mercado?", "lista o que gastei ontem") = financial_query metric=transaction_list, operation=value, filters=[category e/ou merchant só se ditos], periods=[o período dito] (sem período: o mês atual). Pedir para LISTAR/MOSTRAR os gastos um a um é transaction_list; ranking ("onde mais gastei?") continua expense_amount rank.
@@ -448,6 +451,7 @@ function normalizeFinancial(raw: any): FinancialQueryTaskV3 | null {
     unavailable_dimension: typeof raw.unavailable_dimension === "string" && raw.unavailable_dimension.trim()
       ? raw.unavailable_dimension.trim().slice(0, 60)
       : null,
+    combine: raw.combine === "sum" || raw.combine === "average" ? raw.combine : null,
   } as FinancialQueryTaskV3;
 }
 

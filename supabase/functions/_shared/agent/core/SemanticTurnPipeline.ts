@@ -46,7 +46,8 @@ import { applyTurnAspect } from "./SemanticAspectOverlay.ts";
 import { resolvePeriodPt } from "../../analytics/periodResolver.ts";
 import { repairSeriesGrain } from "./SeriesGrainRepair.ts";
 import { expandIRForPeriods, type MultiPeriodExpansion } from "./MultiPeriodPlan.ts";
-import { multiPeriodText, periodSumValue, wantsPeriodSum } from "./MultiPeriodAnswer.ts";
+import { multiPeriodText, periodCombineResult, wantsPeriodSum } from "./MultiPeriodAnswer.ts";
+import { isWholeMonth, wantsPeriodAverage, type PeriodCombine } from "./PeriodCalculator.ts";
 import { CANONICAL_DEGRADED_NOTE, degradeForCanonicalRead } from "./CanonicalReadFallback.ts";
 import { executedIRFrom } from "./ExecutedIRBridge.ts";
 import {
@@ -161,6 +162,8 @@ export type SemanticPipelineInput = {
   periods?: Array<{ from: string; to: string; label?: string }> | null;
   /** O usuário pediu explicitamente comparação entre os períodos? */
   comparison_intent?: boolean;
+  /** Conta pedida sobre os períodos, decidida pelo interpretador (`combine`). Sem ela, o texto decide. */
+  combine?: PeriodCombine | null;
   previous_query?: string | null;
   topic_state: unknown;
   /** Teto de queries do turno. 1 = comportamento single-query. */
@@ -386,11 +389,17 @@ export async function runSemanticTurn(
   let aspectName: string | null = null;
   let preservation: PreservationResult | null = null;
   if (irV2) {
-    const overlay = applyTurnAspect(
-      normalizeToV3(irV2, { today }),
-      input.text,
-      now,
-    );
+    // Multi-período em leque: cada query já carrega o SEU período, resolvido pela autoridade temporal. Reler o
+    // texto aqui ("média por mês de agosto a outubro" → série sobre o intervalo todo) trocava a janela de cada
+    // query e o gate de cumprimento bloqueava a resposta (window_changed). Nesse caso o texto não reescreve janela.
+    const fanoutWindows = multiPeriod?.mode === "fanout";
+    const overlay = fanoutWindows
+      ? { ir: normalizeToV3(irV2, { today }), applied: false, aspect: { aspect: "calendar" } as { aspect: string } }
+      : applyTurnAspect(
+        normalizeToV3(irV2, { today }),
+        input.text,
+        now,
+      );
     irV3 = overlay.ir;
     aspectApplied = overlay.applied;
     aspectName = overlay.aspect.aspect;
@@ -675,17 +684,19 @@ export async function runSemanticTurn(
   const multiOutcomes = execution.outcomes.map((o) => ({
     query_id: o.query_id, engine: o.engine, status: o.status, result: o.result,
   }));
-  // "Somando agosto, setembro e outubro": o total é derivado dos totais já executados e entra como claim,
-  // para o grounding aceitá-lo como evidência (soma exata de números do motor, nunca estimativa).
-  const sumIntent = !!multiPeriod && multiPeriod.mode === "fanout"
-    && input.comparison_intent !== true && wantsPeriodSum(input.text);
-  if (sumIntent && multiPeriod) {
-    const sum = periodSumValue({ outcomes: multiOutcomes, labels: multiPeriod.labels, periodOrder: multiPeriod.periods.map((p) => p.label) });
-    if (sum != null) {
-      claims = {
-        ...claims,
-        claims: [...claims.claims, { id: "c_period_sum", query_id: "multi_period_sum", type: "money", value: sum, label: "sum_of_periods", rank: null, engine: null }],
-      };
+  // Conta sobre períodos ("somando agosto, setembro e outubro", "média por mês de agosto a outubro"): o resultado
+  // é derivado dos totais já executados pela calculadora determinística e entra como claim, para o grounding
+  // aceitá-lo como evidência (conta exata sobre números do motor, nunca estimativa).
+  const fanout = !!multiPeriod && multiPeriod.mode === "fanout" && input.comparison_intent !== true;
+  const combineOp: PeriodCombine | null = !fanout ? null
+    : input.combine ?? (wantsPeriodSum(input.text) ? "sum" : wantsPeriodAverage(input.text) ? "average" : null);
+  const periodsAreMonths = !!multiPeriod && multiPeriod.periods.every((p) => isWholeMonth(p.from, p.to));
+  if (combineOp && multiPeriod) {
+    const result = periodCombineResult({ outcomes: multiOutcomes, labels: multiPeriod.labels, periodOrder: multiPeriod.periods.map((p) => p.label) }, combineOp);
+    if (result) {
+      const extra = [{ id: "c_period_combine", query_id: "multi_period_combine", type: "money", value: result.value, label: combineOp === "sum" ? "sum_of_periods" : "average_of_periods", rank: null, engine: "period_calculator.v1" }];
+      if (combineOp === "average") extra.push({ id: "c_period_combine_total", query_id: "multi_period_combine", type: "money", value: result.total, label: "sum_of_periods", rank: null, engine: "period_calculator.v1" });
+      claims = { ...claims, claims: [...claims.claims, ...extra] as typeof claims.claims };
     }
   }
   const labeled = multiPeriod && multiPeriod.mode === "fanout"
@@ -694,7 +705,8 @@ export async function runSemanticTurn(
       labels: multiPeriod.labels,
       periodOrder: multiPeriod.periods.map((p) => p.label),
       comparison_intent: input.comparison_intent === true,
-      sum_intent: sumIntent,
+      combine: combineOp,
+      monthly: periodsAreMonths,
     })
     : null;
   const body = labeled ?? deterministicTextOf(execution);

@@ -5,6 +5,7 @@
 // determinístico do motor — este módulo só rotula e ordena.
 // deno-lint-ignore-file no-explicit-any
 import { semanticBlockText } from "./SemanticAnswerFormatter.ts";
+import { combineHeadline, combinePeriodTotals, type CombineResult, type PeriodCombine } from "./PeriodCalculator.ts";
 
 export type MultiPeriodOutcome = {
   query_id: string;
@@ -58,6 +59,16 @@ function collectBlocks(args: {
   return blocks;
 }
 
+/** Conta (soma ou média) sobre os totais já apresentados; exige TODOS os totais. */
+export function periodCombineResult(args: {
+  outcomes: MultiPeriodOutcome[];
+  labels: Record<string, string>;
+  periodOrder: string[];
+}, op: PeriodCombine): CombineResult | null {
+  const blocks = collectBlocks(args);
+  return combinePeriodTotals(blocks.map((b) => b.total), op);
+}
+
 /** Soma dos totais já apresentados, só quando TODOS os períodos trouxeram total (nunca soma parcial em silêncio). */
 export function periodSumValue(args: {
   outcomes: MultiPeriodOutcome[];
@@ -83,6 +94,10 @@ export function multiPeriodText(args: {
   comparison_intent: boolean;
   /** O usuário pediu a soma dos períodos: o total sai derivado dos números já mostrados. */
   sum_intent?: boolean;
+  /** Conta pedida sobre os períodos (tem precedência sobre `sum_intent`). */
+  combine?: PeriodCombine | null;
+  /** Os períodos são meses inteiros (a média é "por mês"). */
+  monthly?: boolean;
 }): string | null {
   const blocks = collectBlocks(args);
   if (blocks.length < 2) return null;
@@ -104,8 +119,14 @@ export function multiPeriodText(args: {
     }
   }
 
+  // Média pedida: a conta abre a resposta (é o número que responde a pergunta), com os meses logo abaixo.
+  if (args.combine === "average" && !args.comparison_intent) {
+    const result = combinePeriodTotals(blocks.map((b) => b.total), "average");
+    if (result) lines.unshift(combineHeadline(result, args.monthly ? "mês" : "período"));
+  }
+
   // Soma pedida ("somando", "juntos", "no total"): o total dos períodos vem dos mesmos números mostrados acima.
-  if (args.sum_intent && !args.comparison_intent) {
+  if ((args.combine === "sum" || (args.combine == null && args.sum_intent)) && !args.comparison_intent) {
     const sum = periodSumValue(args);
     if (sum != null) {
       const count = COUNT_WORDS[blocks.length] ?? String(blocks.length);
