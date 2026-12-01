@@ -20,13 +20,9 @@ import type { FinancialQueryV3 } from "../FinancialIRv3.ts";
 import type { ExecutedIR } from "../SemanticPreservation.ts";
 import { monthsInWindow } from "./TypicalMonthlyHandler.ts";
 import { loadTransactionsForCompetenceWindow } from "./TransactionWindowLoader.ts";
+import { LEDGER_COLUMNS } from "../../../finance-core/ledgerColumns.ts";
 
-export const TX_COLUMNS = [
-  "id", "account_id", "category_id", "type", "status", "amount", "occurred_at",
-  "description", "transfer_group_id", "payment_method", "credit_card_id",
-  "settles_card_id", "movement_kind", "posted_at", "posted_at_source",
-  "competence_date", "economic_competence_date", "installment_anticipated", "investment_id", "refund_of_transaction_id",
-].join(",");
+export const TX_COLUMNS = LEDGER_COLUMNS;
 
 export const MONTHLY_SERIES_FORMULA_VERSION = "monthly_spending_series.v1";
 

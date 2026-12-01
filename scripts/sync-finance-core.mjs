@@ -19,6 +19,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 export const FINANCE_CORE_MODULES = [
+  "ledgerColumns",
   "facts",
   "canonicalFacts",
   "engineEnvelope",

@@ -48,8 +48,18 @@ function walk(dir, out = []) {
   return out;
 }
 
-/** Resolve `const NAME = "a,b,c"` e `const NAME = [...].join(",")` no arquivo. */
-function resolveConstant(source, name) {
+/** Lista canônica do ledger (`src/lib/engine/ledgerColumns.ts`). */
+export function ledgerColumns(source = readFileSync(join(ROOT, "src/lib/engine/ledgerColumns.ts"), "utf8")) {
+  const m = source.match(/LEDGER_COLUMN_LIST = \[([\s\S]*?)\] as const/);
+  if (!m) throw new Error("ledger_columns_not_parsed");
+  return [...m[1].matchAll(/"([a-z_][a-z0-9_]*)"/g)].map((x) => x[1]);
+}
+
+/** Resolve `const NAME = "a,b,c"`, `const NAME = [...].join(",")` e apelidos do ledger (`= LEDGER_COLUMNS`). */
+function resolveConstant(source, name, depth = 0) {
+  if (name === "LEDGER_COLUMNS") return ledgerColumns().join(",");
+  const alias = source.match(new RegExp(`(?:const|let|var)\\s+${name}\\s*(?::[^=]+)?=\\s*([A-Z_][A-Z0-9_]*)\\s*;`));
+  if (alias && depth < 3) return resolveConstant(source, alias[1], depth + 1);
   const str = source.match(new RegExp(`(?:const|let|var)\\s+${name}\\s*(?::[^=]+)?=\\s*\n?\\s*"([^"]+)"`));
   if (str) return str[1];
   const arr = source.match(new RegExp(`(?:const|let|var)\\s+${name}\\s*(?::[^=]+)?=\\s*\\[([\\s\\S]*?)\\]\\s*\\.join`));

@@ -62,6 +62,7 @@ import {
   candidateFeelingTerm, customEmotionOption, emotionByKey, emotionOptionsSentence, emotionSlug,
   moodToEmotion, parseEmotionCorrection, parseEmotionFromText, resolveEmotionTerm,
 } from "../intelligence/emotionParse.ts";
+import { LEDGER_COLUMNS } from "../finance-core/ledgerColumns.ts";
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const AGENT_QUERY_PAGE_SIZE = 1_000;
@@ -172,7 +173,7 @@ export async function list_recent_transactions(ctx: ToolContext, args: { limit?:
   return { ok: true, result: data ?? [] };
 }
 
-const SPENDING_REPORT_COLUMNS = "id,account_id,category_id,type,status,amount,occurred_at,description,transfer_group_id,payment_method,credit_card_id,settles_card_id,movement_kind,refund_of_transaction_id,competence_date,economic_competence_date,installment_anticipated,purchase_date";
+const SPENDING_REPORT_COLUMNS = LEDGER_COLUMNS;
 
 export async function analyze_spending(ctx: ToolContext, args: {
   days?: number;

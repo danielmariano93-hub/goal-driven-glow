@@ -39,10 +39,9 @@ import { reportingCompetenceDate } from "../finance-core/facts.ts";
 import { todaySaoPaulo } from "./parser.ts";
 import { runSpendingAggregate, type SpendingAggregateArgs } from "./core/handlers/GenericAggregateEngine.ts";
 import { spendingAggregateHeadline } from "./core/handlers/GenericAggregateFormat.ts";
+import { LEDGER_COLUMNS } from "../finance-core/ledgerColumns.ts";
 
-const ENGINE_TX_SELECT = "id,account_id,category_id,type,status,amount,occurred_at,description,transfer_group_id,"
-  + "payment_method,credit_card_id,settles_card_id,movement_kind,posted_at,posted_at_source,"
-  + "competence_date,investment_id,refund_of_transaction_id";
+const ENGINE_TX_SELECT = LEDGER_COLUMNS;
 
 const PAGE = 1_000;
 const MAX_ROWS = 100_000;
