@@ -1,4 +1,5 @@
 import type { CommunicationCandidate } from "./contracts.ts";
+import { pyramidLevel } from "../finance-core/communicationPyramid.ts";
 import { DEFAULT_CARE_QUOTA, isCareKind, type CareQuota } from "./careKinds.ts";
 import { DEFAULT_HABIT_QUOTA, isHabitKind, type CommScope, type HabitQuota } from "./habitKinds.ts";
 
@@ -269,6 +270,8 @@ export function decideCommunication(args: {
   habitQuota?: HabitQuota;
   /** Configuração de prioridade/piloto (`nino_comm_priority.v1`). */
   policy?: CommunicationPolicySettings;
+  /** comm_pyramid.v1 (flag por usuário): P0 fura qualquer teto; P3 cede no dia em que saiu um P0/P1. */
+  pyramid?: boolean;
   now?: Date;
 }): CommunicationDecision {
   const now = args.now ?? new Date();
@@ -279,7 +282,11 @@ export function decideCommunication(args: {
   const score = candidatePriorityScore(candidate);
   const band = priorityBand(score, policy);
   const highRelevanceKind = policy.high_priority_kinds.includes(candidate.kind);
-  const canOverrideCap = candidate.severity === "critical" ||
+  const daysUntil = Number((candidate as { evidence?: Record<string, unknown> }).evidence?.days_until);
+  const pyramidOf = (kind: string, severity?: string | null, days?: number | null) =>
+    pyramidLevel({ kind, severity: severity ?? null, days_until: Number.isFinite(days as number) ? days : null });
+  const candidateLevel = args.pyramid ? pyramidOf(candidate.kind, String(candidate.severity), daysUntil) : null;
+  const canOverrideCap = candidateLevel === "P0" || candidate.severity === "critical" ||
     ((policy.allow_high_priority_override || policy.pilot_mode) &&
       (band === "high" || band === "very_high" || (highRelevanceKind && band !== "low")));
 
@@ -340,6 +347,16 @@ export function decideCommunication(args: {
 
 
   const accepted = history.filter((row) => ACCEPTED_STATUSES.has(row.status));
+  if (candidateLevel === "P3") {
+    // Pirâmide: rotina (check-in, resumo, hábito) não sai no dia em que já houve aviso de prioridade.
+    const today = localDay(now, tz);
+    const priorityToday = accepted.some((row) => row.channel === target
+      && localDay(new Date(row.created_at), tz) === today
+      && ["P0", "P1"].includes(pyramidOf(row.kind)));
+    if (priorityToday) {
+      return { allowed: false, reason: "p3_yields_to_priority_day", channel: target, priority: 0, priority_score: score, priority_band: band };
+    }
+  }
   const fourteenDaysAgo = now.getTime() - 14 * 86_400_000;
   const exactDuplicate = accepted.some((row) =>
     row.channel === target &&

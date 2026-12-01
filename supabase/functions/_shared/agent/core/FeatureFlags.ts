@@ -51,7 +51,10 @@ export type FlagName =
   | "v3_first_authority_v1"
   | "generic_aggregate_v1"
   | "comm_pillars_v1"
-  | "critical_day_plan_v1";
+  | "critical_day_plan_v1"
+  | "comm_pyramid_v1"
+  | "emotional_checkin_event_v1"
+  | "autonomy_v1";
 
 const DEFAULTS: Record<FlagName, boolean> = {
   artifacts_v2_strict: false,
@@ -94,6 +97,12 @@ const DEFAULTS: Record<FlagName, boolean> = {
   comm_pillars_v1: false,
   // nino_day_plan_offer.v1 — plano do dia crítico (qualquer dia da semana) com convite por estado da meta e fechamento no dia seguinte.
   critical_day_plan_v1: false,
+  // comm_pyramid.v1 — pirâmide P0..P3 sobre os pilares (P0 sempre sai; P3 só com sobra). Por usuário.
+  comm_pyramid_v1: false,
+  // Check-in emocional por acontecimento (compra fora do padrão) + reflexão semanal, no lugar do lembrete diário.
+  emotional_checkin_event_v1: false,
+  // autonomy_contract.v1 — ações A2 (executar com desfazer). Sem a flag, nada passa de A1.
+  autonomy_v1: false,
 };
 
 const ROLLOUT_FLAGS = new Set<FlagName>([
@@ -118,6 +127,9 @@ const ROLLOUT_FLAGS = new Set<FlagName>([
   "generic_aggregate_v1",
   "comm_pillars_v1",
   "critical_day_plan_v1",
+  "comm_pyramid_v1",
+  "emotional_checkin_event_v1",
+  "autonomy_v1",
 ]);
 
 let cache: { at: number; map: Record<string, boolean> } | null = null;

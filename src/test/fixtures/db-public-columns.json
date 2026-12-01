@@ -113,6 +113,27 @@
 "updated_at",
 "user_id"
 ],
+"agent_actions": [
+"action_kind",
+"created_at",
+"entity_ref",
+"evidence_ref",
+"executed_at",
+"id",
+"idempotency_key",
+"level",
+"origin",
+"payload",
+"pending_confirmation_id",
+"result_snapshot",
+"status",
+"summary",
+"undo_payload",
+"undo_until",
+"undone_at",
+"updated_at",
+"user_id"
+],
 "agent_artifacts": [
 "conversation_id",
 "created_at",
@@ -572,6 +593,16 @@
 "predicted_value",
 "updated_at",
 "user_feedback",
+"user_id"
+],
+"autonomy_grants": [
+"accept_streak",
+"action_kind",
+"last_undo_at",
+"level",
+"source",
+"updated_at",
+"upgrade_suggested_at",
 "user_id"
 ],
 "bank_account_links": [

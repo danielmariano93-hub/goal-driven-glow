@@ -5,7 +5,12 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { loadProfile } from "./UserProfile.ts";
 import { runAllDetectors, rank, type Insight, type DetectorCtx } from "./InsightsEngine.ts";
-import { emotionalReminderDue, EMOTIONAL_REMINDER_KIND } from "../../intelligence/emotionalReminder.ts";
+import { emotionalReminderDue, EMOTIONAL_REMINDER_KIND, planEmotionalCheckin, type DiscretionaryPurchase } from "../../intelligence/emotionalReminder.ts";
+import { isEnabled } from "./FeatureFlags.ts";
+import { classifyFlexibility } from "../../finance-core/costStructure.ts";
+
+// Mesma regra do relatório (reportsDashboard/runtimeV2): estrutura não é compra ajustável.
+const isStructuralCategoryName = (name: string) => classifyFlexibility(name) === "estrutural" || /assinatura|mensalidade|iptu|ipva|presta/i.test(name);
 import { habitSuggestions } from "../../habits/reminderSuggestions.ts";
 import { DIAGNOSIS_OWNED_KINDS } from "../../intelligence/insightValue.ts";
 import { shift, today } from "../../finance-core/ninoClock.ts";
@@ -93,7 +98,7 @@ export async function scanUser(
       .limit(1000),
     sb.from("emotional_checkins")
       .select("occurred_at").eq("user_id", userId)
-      .gte("occurred_at", new Date(Date.now() - 2 * 86400000).toISOString()),
+      .gte("occurred_at", new Date(Date.now() - 8 * 86400000).toISOString()),
     sb.from("nino_surface_state")
       .select("last_seen_at").eq("user_id", userId).eq("surface", "nino").maybeSingle(),
 
@@ -229,7 +234,43 @@ export async function scanUser(
       requiresActivity: (reminderSettings as any)?.emotional_requires_activity ?? false,
     },
   });
-  if (reminder.due && !ctx.cooldowns?.has(`emotional-checkin:${reminder.localDate}`)) {
+  // emotional_checkin_event.v1 — com a flag, o lembrete diário dá lugar ao check-in por acontecimento + semanal.
+  const eventMode = await isEnabled("emotional_checkin_event_v1", userId).catch(() => false);
+  if (eventMode && ((reminderSettings as any)?.emotional_enabled ?? true)) {
+    const purchases = await loadDiscretionaryPurchases(sb, userId).catch(() => [] as DiscretionaryPurchase[]);
+    const plan = planEmotionalCheckin({
+      now: new Date(),
+      timezone: (profile as { timezone?: string | null }).timezone ?? "America/Sao_Paulo",
+      purchases,
+      checkinDates: ((emotionalResp.data as Array<{ occurred_at: string }> | null) ?? []).map((row) => row.occurred_at),
+    });
+    if (plan?.kind === "emotional_checkin_event" && !ctx.cooldowns?.has(`emotional-event:${plan.transaction.id}`)) {
+      const amount = plan.transaction.amount.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+      const where = plan.transaction.label ? ` em ${plan.transaction.label}` : "";
+      suggestions.unshift({
+        user_id: userId, kind: plan.kind, severity: "info",
+        title: "Como você estava nessa compra?",
+        body: `Vi a compra de ${amount}${where}, acima do seu padrão. Como você estava se sentindo? Uma palavra já ajuda, e eu guardo junto dessa compra.`,
+        action: { type: "emotional_checkin", route: "/app/mapa", transaction_id: plan.transaction.id },
+        evidence: { local_date: plan.localDate, transaction_id: plan.transaction.id, amount: plan.transaction.amount, threshold: plan.threshold, reason: "purchase_above_p90" },
+        channel_ready: "both",
+        dedup_key: `emotional-event:${plan.transaction.id}`,
+        expires_at: new Date(Date.now() + 6 * 3600000).toISOString(),
+      });
+    } else if (plan?.kind === "emotional_checkin_weekly" && !ctx.cooldowns?.has(`emotional-weekly:${plan.localDate}`)) {
+      suggestions.unshift({
+        user_id: userId, kind: plan.kind, severity: "info",
+        title: "Como foi a sua semana com o dinheiro?",
+        body: "Fechando a semana: como você se sentiu com o dinheiro nestes dias? Uma palavra já ajuda.",
+        action: { type: "emotional_checkin", route: "/app/mapa" },
+        evidence: { local_date: plan.localDate, reason: "weekly_reflection" },
+        channel_ready: "both",
+        dedup_key: `emotional-weekly:${plan.localDate}`,
+        expires_at: new Date(Date.now() + 14 * 3600000).toISOString(),
+      });
+    }
+  }
+  if (!eventMode && reminder.due && !ctx.cooldowns?.has(`emotional-checkin:${reminder.localDate}`)) {
     suggestions.unshift({
       user_id: userId,
       kind: EMOTIONAL_REMINDER_KIND,
@@ -254,4 +295,27 @@ export async function scanUser(
     .select("id,user_id,kind,severity,title,body,action,evidence,channel_ready,dedup_key,expires_at");
   assertQuery("pending_proactive_suggestions_upsert", persistError);
   return ((persisted as ProactiveSuggestion[] | null) ?? suggestions);
+}
+
+
+/** Compras ajustáveis dos últimos 90 dias (sem estrutura, transferência, fatura, parcela 2+), base do check-in por evento. */
+async function loadDiscretionaryPurchases(sb: SupabaseClient, userId: string): Promise<DiscretionaryPurchase[]> {
+  const since = shift(today(), -90);
+  const [{ data: rows }, { data: cats }] = await Promise.all([
+    sb.from("transactions")
+      .select("id,amount,occurred_at,created_at,description,friendly_description,merchant_name,category_id,transfer_group_id,settles_card_id,movement_kind,installment_number")
+      .eq("user_id", userId).eq("type", "expense").eq("status", "confirmed")
+      .gte("occurred_at", since).order("occurred_at", { ascending: false }).limit(1000),
+    sb.from("categories").select("id,name").or(`user_id.eq.${userId},user_id.is.null`),
+  ]);
+  const names = new Map(((cats as Array<{ id: string; name: string }> | null) ?? []).map((c) => [c.id, c.name]));
+  return ((rows as any[] | null) ?? [])
+    .filter((r) => !r.transfer_group_id && !r.settles_card_id && String(r.movement_kind ?? "transaction") === "transaction")
+    .filter((r) => !(Number(r.installment_number ?? 0) > 1))
+    .filter((r) => !isStructuralCategoryName(String(names.get(r.category_id) ?? "")))
+    .map((r) => ({
+      id: String(r.id), amount: Number(r.amount ?? 0), occurred_at: String(r.occurred_at).slice(0, 10),
+      created_at: String(r.created_at),
+      label: (r.merchant_name || r.friendly_description || null) as string | null,
+    }));
 }

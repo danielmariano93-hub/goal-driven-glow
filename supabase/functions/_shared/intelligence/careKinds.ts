@@ -6,6 +6,8 @@
 // precisam ter) impacto em reais.
 export const CARE_KINDS = new Set<string>([
   "emotional_checkin_due",
+  "emotional_checkin_event",
+  "emotional_checkin_weekly",
   "advisor_review_weekly",
   "advisor_review_monthly",
   "engagement_drop",

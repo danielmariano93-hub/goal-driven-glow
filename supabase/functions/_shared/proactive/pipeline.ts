@@ -48,7 +48,7 @@ import { hasActivePlan, loadAcceptedDayPlans, loadActivePlanRows, loadAcceptedCo
 import { buildWeekdayProjection, isWeekdayNudgeWindow, weekdayNudgeSituation } from "./weekdayNudge.ts";
 import { benefitSituations, isBenefitAlertWindow, loadBenefitState } from "./benefitSituations.ts";
 import { spendingGoalSituations } from "./spendingGoalSituations.ts";
-import { usageFromDeliveries } from "./pillars.ts";
+import { usageFromDeliveries, withPyramid } from "./pillars.ts";
 import { loadDispatchGateInputs, makeCanDispatch } from "./dispatchGate.ts";
 import { loadSpendingGoalContext, readGoals } from "../spendingGoals/runtime.ts";
 import {
@@ -473,9 +473,15 @@ export async function runMultiFinanceProactive(
   const pillarsOn = await import("../agent/core/FeatureFlags.ts")
     .then((m) => m.isEnabled("comm_pillars_v1", userId))
     .catch(() => false);
+  // comm_pyramid.v1 — por usuário; só vale junto dos pilares.
+  const pyramidOn = pillarsOn && await import("../agent/core/FeatureFlags.ts")
+    .then((m) => m.isEnabled("comm_pyramid_v1", userId))
+    .catch(() => false);
   const gateInputs = pillarsOn ? await loadDispatchGateInputs(sb, userId).catch(() => null) : null;
   const { decisions, selected, ranked } = allocateAttention({
-    pillars: pillarsOn ? { usage: usageFromDeliveries(recentDeliveries, new Date()) } : undefined,
+    pillars: pillarsOn
+      ? { usage: pyramidOn ? withPyramid(usageFromDeliveries(recentDeliveries, new Date()), recentDeliveries, new Date()) : usageFromDeliveries(recentDeliveries, new Date()) }
+      : undefined,
     canDispatch: gateInputs ? makeCanDispatch({ ...gateInputs, recent: recentDeliveries }) : undefined,
     whatsappSkip: dueChannelOn ? coveredByDueReminders : undefined,
     situations: timedSituations,

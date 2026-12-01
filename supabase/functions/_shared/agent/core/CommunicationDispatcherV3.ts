@@ -438,6 +438,8 @@ export async function dispatchSuggestions(
   const { careQuota, emotionalChannels } = reminderSettings;
   // Fase piloto restrita: quem está fora da lista mantém a política conservadora.
   const commPolicy = policyForUser(globalCommPolicy, userId);
+  // comm_pyramid.v1 — por usuário; sem a flag a política é exatamente a anterior.
+  const pyramidOn = await isEnabled("comm_pyramid_v1", userId).catch(() => false);
 
   const dryRunEarly = opts.dryRun === true;
   // `nino_narrative.v1` — camada de linguagem sobre evidência canônica.
@@ -559,7 +561,7 @@ export async function dispatchSuggestions(
 
 
       const decision = decideCommunication({
-        candidate, target, preferences: prefs, history: recent, careQuota, policy: commPolicy,
+        candidate, target, preferences: prefs, history: recent, careQuota, policy: commPolicy, pyramid: pyramidOn,
       });
       const policyContext = {
         policy_version: NINO_COMM_PRIORITY_VERSION,
