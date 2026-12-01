@@ -22,6 +22,7 @@ import { isHabitKind } from "../../intelligence/habitKinds.ts";
 import { confirmChangeFollowupDelivery } from "../changeLoop.ts";
 import { applyCommunicationInstruction, instructionFromEvidence } from "../changeMessage.ts";
 import { isEnabled } from "./FeatureFlags.ts";
+import { proposeActionFor, type ProposedAction } from "../../finance-core/proposedAction.ts";
 import { buildNarrativeEvidencePack, NARRATIVE_EVIDENCE_PACK_VERSION } from "../narrative/NarrativeEvidencePack.ts";
 import { narrativeEligibility } from "../narrative/TonePolicy.ts";
 import { composeNarrative, type NarrativeResult } from "../narrative/NarrativeComposer.ts";
@@ -305,6 +306,50 @@ async function history(sb: SupabaseClient, userId: string): Promise<DeliveryHist
     .order("created_at", { ascending: false }).limit(100);
   if (error) throw new Error(`communication_history:${error.message}`);
   return (data as DeliveryHistory[] | null) ?? [];
+}
+
+// proposed_action.v1 (A2) — o aviso carrega uma ação pronta; o "sim" passa pelo caminho único de confirmação.
+// Só com a bandeira da pessoa, só se a conversa do WhatsApp existe e NÃO há outra pendência aberta (nunca atropela um
+// lançamento que a pessoa está confirmando).
+type PreparedProposal = { action: ProposedAction; conversation_id: string };
+
+async function prepareProposedAction(
+  sb: SupabaseClient, userId: string, candidate: { kind: string; evidence?: unknown }, phone: string,
+): Promise<PreparedProposal | null> {
+  try {
+    if (!(await isEnabled("proactive_actions_v1", userId))) return null;
+    const action = proposeActionFor({ kind: candidate.kind, evidence: (candidate.evidence ?? {}) as Record<string, unknown> }, today());
+    if (!action) return null;
+    const { data: conversation } = await sb.from("conversations")
+      .select("id").eq("user_id", userId).eq("phone_e164", phone).maybeSingle();
+    const conversationId = (conversation as { id?: string } | null)?.id;
+    if (!conversationId) return null;
+    const { data: open } = await sb.from("pending_confirmations")
+      .select("id").eq("conversation_id", conversationId).eq("status", "pending")
+      .gt("expires_at", new Date().toISOString()).limit(1);
+    if (Array.isArray(open) && open.length) return null;
+    return { action, conversation_id: conversationId };
+  } catch {
+    return null;
+  }
+}
+
+async function createProposedDraft(
+  sb: SupabaseClient, userId: string, proposal: PreparedProposal, suggestionId: string, kind: string,
+): Promise<string | null> {
+  const { data, error } = await sb.rpc("agent_upsert_draft", {
+    p_user_id: userId,
+    p_conversation_id: proposal.conversation_id,
+    p_kind: proposal.action.confirmation_kind,
+    p_payload: {
+      ...proposal.action.payload,
+      evidence_ref: { suggestion_id: suggestionId, channel: "whatsapp", kind, version: proposal.action.version },
+    },
+    p_summary: proposal.action.summary,
+    p_ttl_minutes: proposal.action.expires_hours * 60,
+  });
+  if (error || !data) return null;
+  return String(data);
 }
 
 async function record(sb: SupabaseClient, args: {
@@ -770,7 +815,17 @@ export async function dispatchSuggestions(
             results.push({ id: candidate.id, channel: target, status: "skipped", reason: "no_active_whatsapp_link" });
             continue;
           }
-          const whatsapp = renderWhatsappMessage(rendered.title, rendered.body);
+          // A2: rascunho criado ANTES do envio; se o envio não sair, o rascunho é cancelado (nunca pede "sim" à toa).
+          const prepared = await prepareProposedAction(sb, userId, candidate, (link as any).phone_e164);
+          const draftId = prepared ? await createProposedDraft(sb, userId, prepared, candidate.id, candidate.kind) : null;
+          const proposal = draftId ? prepared : null;
+          const cancelDraft = async () => {
+            if (draftId) await sb.from("pending_confirmations").update({ status: "cancelled" }).eq("id", draftId).eq("status", "pending");
+          };
+          const whatsapp = renderWhatsappMessage(
+            rendered.title,
+            proposal ? `${rendered.body}\n\n${proposal.action.confirm_text}` : rendered.body,
+          );
           const { error: outboundError } = await sb.from("outbound_messages").insert({
             user_id: userId,
             to_phone: (link as any).phone_e164,
@@ -802,8 +857,10 @@ export async function dispatchSuggestions(
               revalidation_source: freshness.source,
               debt_id: canonicalDebtId(candidate.evidence),
               narrative_mode: narrative?.mode ?? "deterministic",
+              proposed_action: proposal ? { action_kind: proposal.action.action_kind, pending_confirmation_id: draftId } : null,
             },
           });
+          if (outboundError) await cancelDraft();
           if (outboundError?.code === "23505") {
             await record(sb, {
               user_id: userId, suggestion_id: candidate.id, kind: candidate.kind, channel: target,

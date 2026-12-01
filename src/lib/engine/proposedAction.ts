@@ -1,0 +1,78 @@
+// Ação proposta junto com o aviso (`proposed_action.v1`) — função pura.
+//
+// O ciclo só fecha onde existe um botão com efeito (card da Home: 12 "agi" em 66). No WhatsApp não há botão, então o
+// aviso carrega UMA ação pronta: a pessoa responde "sim" e o caminho único de confirmação executa e registra.
+// Tudo vem do código (fatos do aviso); o modelo não decide valor nem alvo. Mover dinheiro continua só com confirmação.
+
+import { formatBRL } from "./facts";
+
+export const PROPOSED_ACTION_VERSION = "proposed_action.v1";
+
+export type ProposedAction = {
+  version: typeof PROPOSED_ACTION_VERSION;
+  /** Tipo do catálogo de autonomia. */
+  action_kind: string;
+  /** `pending_confirmations.kind` que executa. */
+  confirmation_kind: string;
+  payload: Record<string, unknown>;
+  /** Resumo do rascunho (o que muda). */
+  summary: string;
+  /** Linha anexada ao aviso. */
+  confirm_text: string;
+  expires_hours: number;
+};
+
+type SituationLike = { kind: string; evidence?: Record<string, unknown> | null };
+
+const DEBT_KINDS = new Set(["debt_overdue", "debt_due_soon"]);
+
+function debtSignal(evidence: Record<string, unknown> | null | undefined) {
+  const signals = Array.isArray(evidence?.signals) ? evidence!.signals as Array<Record<string, unknown>> : [];
+  for (const signal of signals) {
+    const ev = (signal?.evidence ?? {}) as Record<string, unknown>;
+    if (typeof ev.debt_id === "string" && ev.debt_id) return ev;
+  }
+  return null;
+}
+
+/**
+ * Parcela de dívida vencida, vencendo hoje ou amanhã → "se já pagou, responda sim que eu registro".
+ * Fora disso (vence em 7 dias, ciclo já pago, valor desconhecido) não há ação: o aviso sai como antes.
+ */
+function debtPaymentAction(situation: SituationLike, today: string): ProposedAction | null {
+  const ev = debtSignal(situation.evidence);
+  if (!ev) return null;
+  const amount = Number(ev.installment_amount);
+  const balance = Number(ev.outstanding_balance);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (Number.isFinite(balance) && amount > balance + 0.005) return null;
+  if (ev.cycle_paid_at || ev.cycle_status === "paid") return null;
+  const daysUntil = Number(ev.days_until);
+  const due = ev.due_state === "overdue" || (Number.isFinite(daysUntil) && daysUntil <= 1);
+  if (!due) return null;
+  const name = String(ev.debt_name ?? "dívida");
+  const value = formatBRL(amount);
+  return {
+    version: PROPOSED_ACTION_VERSION,
+    action_kind: "debt.pay",
+    confirmation_kind: "debt_payment",
+    payload: {
+      debt_id: ev.debt_id,
+      amount,
+      account_id: null,
+      paid_at: today,
+      interest_amount: 0,
+      fee_amount: 0,
+      installments_covered: 1,
+      notes: "Registrado a partir do aviso de vencimento do Nino",
+    },
+    summary: `Registrar o pagamento da parcela de “${name}” em ${value}.`,
+    confirm_text: `Se já pagou, responda *sim* que eu registro o pagamento de ${value} em “${name}”. Se ainda não, é só seguir.`,
+    expires_hours: 12,
+  };
+}
+
+export function proposeActionFor(situation: SituationLike, today: string): ProposedAction | null {
+  if (DEBT_KINDS.has(situation.kind)) return debtPaymentAction(situation, today);
+  return null;
+}

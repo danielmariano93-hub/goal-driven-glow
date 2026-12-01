@@ -55,7 +55,8 @@ export type FlagName =
   | "comm_pyramid_v1"
   | "emotional_checkin_event_v1"
   | "autonomy_v1"
-  | "delivery_outcomes_v1";
+  | "delivery_outcomes_v1"
+  | "proactive_actions_v1";
 
 const DEFAULTS: Record<FlagName, boolean> = {
   artifacts_v2_strict: false,
@@ -105,6 +106,7 @@ const DEFAULTS: Record<FlagName, boolean> = {
   // autonomy_contract.v1 — ações A2 (executar com desfazer). Sem a flag, nada passa de A1.
   autonomy_v1: false,
   delivery_outcomes_v1: false,
+  proactive_actions_v1: false,
 };
 
 const ROLLOUT_FLAGS = new Set<FlagName>([
@@ -133,6 +135,7 @@ const ROLLOUT_FLAGS = new Set<FlagName>([
   "emotional_checkin_event_v1",
   "autonomy_v1",
   "delivery_outcomes_v1",
+  "proactive_actions_v1",
 ]);
 
 let cache: { at: number; map: Record<string, boolean> } | null = null;

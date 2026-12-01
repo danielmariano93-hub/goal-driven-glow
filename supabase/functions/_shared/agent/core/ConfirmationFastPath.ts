@@ -70,6 +70,19 @@ export async function resolvePendingState(
   return { state: "none", row };
 }
 
+export async function expireProactiveProposals(sb: SupabaseClient, conversationId: string, userId: string): Promise<void> {
+  try {
+    const { state, row } = await resolvePendingState(sb, conversationId, userId);
+    if (state !== "fresh" || !row) return;
+    if (!(row.payload as Record<string, unknown> | null)?.evidence_ref) return;
+    await sb.from("pending_confirmations")
+      .update({ status: "expired" })
+      .eq("id", row.id).eq("status", "pending");
+  } catch {
+    // Nunca derruba o turno.
+  }
+}
+
 /**
  * Resolve o turno quando ele é apenas um "sim"/"não" sobre uma operação já
  * montada. Devolve `handled: false` quando o pipeline normal deve continuar.
@@ -106,7 +119,12 @@ export async function runConfirmationFastPath(
   }
 
   const act = classifyConfirmationAct(args.text);
-  if (act === "unrelated") return idle();
+  if (act === "unrelated") {
+    // proposed_action.v1: a ação sugerida por um aviso vale só como resposta imediata. Se a pessoa seguiu para outro
+    // assunto, a sugestão expira; um "sim" dado depois, a outra pergunta, nunca a executa.
+    await expireProactiveProposals(sb, args.conversation_id, args.user_id);
+    return idle();
+  }
 
   const { state, row } = await resolvePendingState(sb, args.conversation_id, args.user_id);
 
@@ -126,7 +144,9 @@ export async function runConfirmationFastPath(
     const referenceAt = row ? new Date(row.expires_at).getTime() : 0;
     const recent = Boolean(row) && Number.isFinite(referenceAt) &&
       Date.now() - referenceAt < RECENT_PENDING_WINDOW_MS;
-    if (!row || !recent || state === "none") {
+    // Sugestão de um aviso que já não vale (a pessoa mudou de assunto): o "sim" é de outra conversa, segue o fluxo normal.
+    const proactiveProposal = Boolean((row?.payload as Record<string, unknown> | null)?.evidence_ref);
+    if (!row || !recent || state === "none" || proactiveProposal) {
       return idle({
         pending_state: state, act,
         pending_id: row?.id ?? null, pending_kind: row?.kind ?? null,
