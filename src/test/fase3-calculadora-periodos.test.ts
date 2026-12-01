@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { combinePeriodTotals, isWholeMonth, splitWholeMonths, wantsPeriodAverage } from "../../supabase/functions/_shared/agent/core/PeriodCalculator";
+import { combinePeriodTotals, isWholeMonth, mergeContiguous, netResult, splitWholeMonths, wantsPeriodAverage } from "../../supabase/functions/_shared/agent/core/PeriodCalculator";
 import { multiPeriodText, periodCombineResult } from "../../supabase/functions/_shared/agent/core/MultiPeriodAnswer";
 import { bridgeTurnSpecV3ToRuntime } from "../../supabase/functions/_shared/agent/v3/V3RuntimeBridge";
 import { normalizeSemanticInterpreterV3Output } from "../../supabase/functions/_shared/agent/v3/SemanticInterpreterV3";
@@ -107,17 +107,27 @@ describe("combine flui do interpretador ao contrato", () => {
 });
 
 describe("sobrou ou faltou no acumulado (H08)", () => {
-  const snap = (id: string, income: number, expense: number) => ({ query_id: id, engine: "get_financial_snapshot", status: "ok", result: { available_today: 9999, current_month_income: income, current_month_expense: expense, daily_pace: 10, typical_daily_pace: 10 } });
-  const base = {
-    labels: { a: "agosto", b: "setembro", c: "outubro" }, periodOrder: ["agosto", "setembro", "outubro"], comparison_intent: false,
-  };
-  it("soma o resultado de cada mês (receitas − gastos), nunca o saldo disponível", () => {
-    const text = multiPeriodText({ ...base, outcomes: [snap("a", 5200, 2622.81), snap("b", 5200, 2700), snap("c", 5200, 2500)], combine: "sum" })!;
-    expect(text.split("\n")[0]).toBe("*No acumulado dos três períodos, sobrou R$ 7.777,19* (receitas menos gastos de cada um).");
-    expect(text).not.toContain("R$ 29.997");
+  it("resultado = receitas − gastos, com o sentido certo", () => {
+    expect(netResult(15600, 8242.47)!.headline).toBe("*No acumulado, sobrou R$ 7.357,53* (receitas de R$ 15.600,00 menos gastos de R$ 8.242,47).");
+    expect(netResult(8400, 13435.65)!.headline).toContain("faltou R$ 5.035,65");
+    expect(netResult(null, 100)).toBeNull();
   });
-  it("faltou quando o acumulado é negativo", () => {
-    const text = multiPeriodText({ ...base, outcomes: [snap("a", 1000, 1500), snap("b", 1000, 1200), snap("c", 1000, 900)], combine: "sum" })!;
-    expect(text.split("\n")[0]).toContain("faltou R$ 600,00");
+  it("junta meses contíguos numa janela; com buraco não junta", () => {
+    const m = (from: string, to: string) => ({ from, to });
+    expect(mergeContiguous([m("2026-09-01", "2026-09-30"), m("2026-08-01", "2026-08-31"), m("2026-10-01", "2026-10-31")])).toEqual({ from: "2026-08-01", to: "2026-10-31" });
+    expect(mergeContiguous([m("2026-08-01", "2026-08-31"), m("2026-10-01", "2026-10-31")])).toBeNull();
+  });
+  it("bridge: saldo acumulado vira receitas + gastos do mesmo período (nunca o retrato do mês atual)", () => {
+    const t = {
+      version: "nino_turn_spec.v3", kind: "task", response_intent: "execute", act: "new_request",
+      canonical_request: "de agosto a outubro, no acumulado, sobrou ou faltou?", inherit_topic: false, references: [],
+      tasks: [{ kind: "financial_query", family: "financial.query", metric: "balance", operation: "value", group_by: [], filters: [], periods: [sourced("agosto"), sourced("setembro"), sourced("outubro")], limit: null, comparison: null, combine: "sum" }],
+    } as never;
+    const result = bridgeTurnSpecV3ToRuntime(t, NOW);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.contract.financial_read?.queries.map((q) => [q.metric, q.operation, q.combine])).toEqual([
+      ["income_amount", "sum", "net"], ["expense_amount", "sum", "net"],
+    ]);
   });
 });

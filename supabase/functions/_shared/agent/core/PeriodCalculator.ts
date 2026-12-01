@@ -5,7 +5,7 @@
 // palavra "somando". Quando nenhum dos dois acertava, o Nino listava os meses sem a conta ou recusava.
 // Aqui a conta é sempre do código, sobre os MESMOS totais já executados e mostrados, com o passo a passo.
 
-export type PeriodCombine = "sum" | "average";
+export type PeriodCombine = "sum" | "average" | "net";
 export type PeriodWindow = { from: string; to: string; label?: string };
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
@@ -81,4 +81,30 @@ export function combineHeadline(result: CombineResult, unit: "mês" | "período"
     return `*Média por ${unit}: ${money(result.value)}* (total de ${money(result.total)} em ${result.count} ${unit === "mês" ? "meses" : "períodos"}).`;
   }
   return `*Somando os ${result.count} ${unit === "mês" ? "meses" : "períodos"}: ${money(result.value)}.*`;
+}
+
+/**
+ * "Sobrou ou faltou" num período: receitas − gastos, cada um executado pelo motor de fluxo sobre a MESMA janela.
+ * O retrato de saldo (snapshot) não serve: ele mostra o mês corrente, não o período pedido.
+ */
+export function netResult(income: number | null, expense: number | null): { value: number; income: number; expense: number; headline: string } | null {
+  if (income == null || expense == null || !Number.isFinite(income) || !Number.isFinite(expense)) return null;
+  const value = round2(income - expense);
+  const tail = `(receitas de ${money(income)} menos gastos de ${money(expense)})`;
+  const headline = value >= 0
+    ? `*No acumulado, sobrou ${money(value)}* ${tail}.`
+    : `*No acumulado, faltou ${money(Math.abs(value))}* ${tail}.`;
+  return { value, income: round2(income), expense: round2(expense), headline };
+}
+
+/** Junta períodos contíguos (agosto, setembro, outubro) numa janela só; `null` se houver buraco ou sobreposição. */
+export function mergeContiguous(periods: PeriodWindow[]): PeriodWindow | null {
+  if (!periods.length) return null;
+  const sorted = [...periods].sort((a, b) => a.from.localeCompare(b.from));
+  for (let i = 1; i < sorted.length; i++) {
+    const prevEnd = new Date(`${sorted[i - 1].to}T12:00:00Z`);
+    prevEnd.setUTCDate(prevEnd.getUTCDate() + 1);
+    if (prevEnd.toISOString().slice(0, 10) !== sorted[i].from) return null;
+  }
+  return { from: sorted[0].from, to: sorted[sorted.length - 1].to };
 }

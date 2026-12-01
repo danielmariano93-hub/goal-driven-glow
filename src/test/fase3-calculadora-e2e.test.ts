@@ -105,3 +105,51 @@ describe("calculadora ponta a ponta", () => {
     expect(fulfillment.ok, JSON.stringify(fulfillment)).toBe(true);
   });
 });
+
+describe("sobrou ou faltou ponta a ponta (H08)", () => {
+  it("receitas e gastos da MESMA janela de agosto a outubro, conta pelo código, gates aprovam", async () => {
+    const INCOME = [{ amount: 5200, occurred_at: "2026-08-05" }, { amount: 5200, occurred_at: "2026-09-05" }, { amount: 5200, occurred_at: "2026-10-05" }];
+    const turn = {
+      version: "nino_turn_spec.v3", kind: "task", response_intent: "execute", act: "new_request",
+      canonical_request: "de agosto a outubro, no acumulado, sobrou ou faltou dinheiro?", inherit_topic: false, references: [],
+      tasks: [{ kind: "financial_query", family: "financial.query", metric: "balance", operation: "value", group_by: [], filters: [],
+        periods: [s("agosto"), s("setembro"), s("outubro")], limit: null, comparison: null, combine: "sum" }],
+    };
+    const bridged = bridgeTurnSpecV3ToRuntime(turn as never, NOW);
+    if (!bridged.ok) throw new Error("bridge");
+    // Mesmo passo do AgentCoreV2: meses contíguos viram uma janela só.
+    const window = { from: "2026-08-01", to: "2026-10-31", label: "agosto a outubro" };
+    const contract = { ...bridged.contract, focus: { ...bridged.contract.focus, period_expressions: [`${window.from}..${window.to}`] } };
+    const compiled = compileFinancialReadFromTurn({ turn: contract, period: window, comparison_period: null });
+    if (!compiled?.ir) throw new Error("compile");
+    const calls: any[] = [];
+    const out = await runSemanticTurn({
+      text: turn.canonical_request, acts: ["read_financial"] as never, constraints: { period: true, dimension: false, entity: false },
+      period: window, comparison_period: null, periods: null, comparison_intent: false, combine: "net",
+      topic_state: null, max_queries: 2, investigation_enabled: false, now: NOW,
+      preservation_enforced: true, typical_monthly_enabled: true, authoritative_contract: true,
+      generic_aggregate_enabled: true, failure_reply: "falha honesta",
+    } as never, {
+      compile: async () => compiled, loadOptions: async () => [], recordStage: () => {},
+      runEngine: async (tool: string, args: any) => {
+        calls.push({ tool, args });
+        const rows = args.metric === "income" ? INCOME : ROWS;
+        const total = Math.round(rows.filter((r: any) => r.occurred_at >= args.from && r.occurred_at <= args.to).reduce((a: number, r: any) => a + r.amount, 0) * 100) / 100;
+        const word = args.metric === "income" ? "recebeu" : "gastou";
+        return { ok: true, error: null, duration_ms: 1, result: {
+          kind: "spending_report", metric: args.metric, group_by: "category", filters: {}, total_metric: total, totals: { [args.metric]: total },
+          period: { from: args.from, to: args.to }, headline: `Você ${word} R$ ${total.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} nesse período.`,
+          by_group: [], formula_version: "analyze_spending.test",
+        } };
+      },
+    } as never);
+    expect(calls.map((c) => [c.args.metric, c.args.from, c.args.to])).toEqual([["income", "2026-08-01", "2026-10-31"], ["expense", "2026-08-01", "2026-10-31"]]);
+    const text = String(out.deterministic_text ?? "").replace(/\u00a0/g, " ");
+    expect(text.split("\n")[0]).toBe("*No acumulado, sobrou R$ 4.880,50* (receitas de R$ 15.600,00 menos gastos de R$ 10.719,50).");
+    const fulfillment = verifyFinancialFulfillment({
+      contract: buildFinancialReadContract({ turn: contract, requested: out.ir_v3!, grounded_reference: null } as never),
+      preservation: out.preservation ?? null, grounding: (out as any).grounding ?? null,
+    });
+    expect(fulfillment.ok, JSON.stringify(fulfillment)).toBe(true);
+  });
+});
