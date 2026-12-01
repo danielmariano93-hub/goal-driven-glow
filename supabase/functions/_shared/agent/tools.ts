@@ -52,6 +52,7 @@ import { resolveOccurredAt, todaySaoPaulo } from "./parser.ts";
 import { resolveDraftAmount } from "./draftAmount.ts";
 import { renderDraftCard, renderReceiptCard, renderUpdateCard, draftCardBRL, draftCardDateBR } from "./core/DraftCard.ts";
 import { confirmAndBuildReceipt } from "./core/ConfirmAndReceipt.ts";
+import { recordRejectedConfirmation } from "./core/ActionLedger.ts";
 import { resolveBehavioralDate } from "../analytics/behavioralDate.ts";
 import { makeProvenance } from "../analytics/provenance.ts";
 import {
@@ -998,11 +999,12 @@ export async function create_debt_draft(ctx: ToolContext, args: {
 
 export async function cancel_pending_action(ctx: ToolContext): Promise<ToolResult> {
   const { data, error } = await ctx.sb.from("pending_confirmations")
-    .select("id").eq("conversation_id", ctx.conversation_id).eq("status", "pending").maybeSingle();
+    .select("id,kind").eq("conversation_id", ctx.conversation_id).eq("status", "pending").maybeSingle();
   if (error) return { ok: false, error: `pending_confirmation_query_failed:${error.message}` };
   if (!data) return { ok: true, result: { cancelled: false, reason: "nothing_pending" } };
   const { error: cancelError } = await ctx.sb.from("pending_confirmations").update({ status: "cancelled" }).eq("id", data.id);
   if (cancelError) return { ok: false, error: `pending_confirmation_cancel_failed:${cancelError.message}` };
+  await recordRejectedConfirmation(ctx.sb, { kind: (data as any).kind, user_id: ctx.user_id });
   return { ok: true, result: { cancelled: true } };
 }
 
@@ -1254,6 +1256,9 @@ export async function draft_transaction_delete(ctx: ToolContext, args: {
     expected_version: (tx as any).version ?? 1,
     scope,
     before: { description: (tx as any).description, amount: Number((tx as any).amount), occurred_at: (tx as any).occurred_at },
+    // agent_actions.v1: o desfazer aponta para a confirmação de origem, para marcar a ação como desfeita.
+    ...(typeof (args as any).undo_source_confirmation_id === "string"
+      ? { undo_source_confirmation_id: (args as any).undo_source_confirmation_id } : {}),
   };
   const draftId = await upsertDraft(ctx, "transaction_delete", payload, label);
   if (!draftId) return { ok: false, error: "draft_failed" };
