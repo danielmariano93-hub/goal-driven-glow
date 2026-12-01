@@ -104,7 +104,7 @@ export type FinancialReadSemanticQuery = {
   comparison_baseline_expression?: string | null;
   comparison_target_expression?: string | null;
   /** Conta pedida sobre os períodos (soma ou média por período), feita pelo código. */
-  combine?: "sum" | "average" | null;
+  combine?: "sum" | "average" | "net" | null;
 };
 
 export type FinancialReadSemanticRequest = {
@@ -330,7 +330,7 @@ function normalizeFinancialRead(raw: unknown): FinancialReadSemanticRequest | nu
         : null,
       comparison_baseline_expression: operation === "compare" && rawBaselineKind === "period" ? baseline : null,
       comparison_target_expression: operation === "compare" ? target : null,
-      ...(operation !== "compare" && (q.combine === "sum" || q.combine === "average") ? { combine: q.combine } : {}),
+      ...(operation !== "compare" && (q.combine === "sum" || q.combine === "average" || q.combine === "net") ? { combine: q.combine } : {}),
     });
   }
   return { intent: intent as FinancialReadSemanticRequest["intent"], queries };

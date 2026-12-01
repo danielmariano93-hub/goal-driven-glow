@@ -439,6 +439,17 @@ export function bridgeTurnSpecV3ToRuntime(
     if (turn.tasks.length > 4) return { ok: false, contract: null, errors: ["too_many_runtime_queries"] };
     const queries: FinancialReadSemanticQuery[] = [];
     for (const task of turn.tasks) {
+      // "Sobrou ou faltou no acumulado": receitas e gastos do MESMO período, pelo motor de fluxo; o código subtrai.
+      // O retrato de saldo mostra só o mês corrente e não responde por um período passado.
+      if (task.kind === "financial_query" && task.metric === "balance" && task.combine === "sum"
+        && !task.filters.length && !task.group_by.length && task.operation !== "compare") {
+        for (const metric of ["income_amount", "expense_amount"] as const) {
+          const flow = financialQuery({ ...task, metric, operation: "sum", combine: null }, now);
+          if (!flow) return { ok: false, contract: null, errors: ["task_not_executable:financial_query"] };
+          queries.push({ ...flow, combine: "net" });
+        }
+        continue;
+      }
       const query = task.kind === "financial_query"
         ? financialQuery(task, now)
         : task.kind === "goal_query"

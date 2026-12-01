@@ -47,7 +47,7 @@ import { resolvePeriodPt } from "../../analytics/periodResolver.ts";
 import { repairSeriesGrain } from "./SeriesGrainRepair.ts";
 import { expandIRForPeriods, type MultiPeriodExpansion } from "./MultiPeriodPlan.ts";
 import { multiPeriodText, periodCombineResult, wantsPeriodSum } from "./MultiPeriodAnswer.ts";
-import { isWholeMonth, wantsPeriodAverage, type PeriodCombine } from "./PeriodCalculator.ts";
+import { isWholeMonth, netResult, wantsPeriodAverage, type PeriodCombine } from "./PeriodCalculator.ts";
 import { CANONICAL_DEGRADED_NOTE, degradeForCanonicalRead } from "./CanonicalReadFallback.ts";
 import { executedIRFrom } from "./ExecutedIRBridge.ts";
 import {
@@ -688,8 +688,22 @@ export async function runSemanticTurn(
   // é derivado dos totais já executados pela calculadora determinística e entra como claim, para o grounding
   // aceitá-lo como evidência (conta exata sobre números do motor, nunca estimativa).
   const fanout = !!multiPeriod && multiPeriod.mode === "fanout" && input.comparison_intent !== true;
-  const combineOp: PeriodCombine | null = !fanout ? null
+  const combineOp: PeriodCombine | null = !fanout || input.combine === "net" ? null
     : input.combine ?? (wantsPeriodSum(input.text) ? "sum" : wantsPeriodAverage(input.text) ? "average" : null);
+  // Resultado do período (receitas − gastos) sobre a mesma janela: duas leituras de fluxo, a conta é do código.
+  let netHeadline: string | null = null;
+  if (input.combine === "net") {
+    const flowTotal = (kind: "income" | "expense") => {
+      const hit = execution.outcomes.find((o) => o.status === "ok" && (o.result as any)?.metric === kind);
+      const raw = (hit?.result as any)?.total_metric ?? (hit?.result as any)?.totals?.[kind];
+      return raw == null || !Number.isFinite(Number(raw)) ? null : Number(raw);
+    };
+    const net = netResult(flowTotal("income"), flowTotal("expense"));
+    if (net) {
+      netHeadline = net.headline;
+      claims = { ...claims, claims: [...claims.claims, { id: "c_period_net", query_id: "period_net", type: "money", value: Math.abs(net.value), label: "net_of_period", rank: null, engine: "period_calculator.v1" }] as typeof claims.claims };
+    }
+  }
   const periodsAreMonths = !!multiPeriod && multiPeriod.periods.every((p) => isWholeMonth(p.from, p.to));
   if (combineOp && multiPeriod) {
     const result = periodCombineResult({ outcomes: multiOutcomes, labels: multiPeriod.labels, periodOrder: multiPeriod.periods.map((p) => p.label) }, combineOp);
@@ -710,7 +724,8 @@ export async function runSemanticTurn(
       monthly: periodsAreMonths,
     })
     : null;
-  const body = labeled ?? deterministicTextOf(execution);
+  const flowBody = labeled ?? deterministicTextOf(execution);
+  const body = netHeadline && flowBody ? `${netHeadline}\n\n${flowBody}` : flowBody;
   const deterministic = body && canonicalDegradation?.length
     ? `${CANONICAL_DEGRADED_NOTE}\n\n${body}`
     : body;

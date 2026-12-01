@@ -23,19 +23,9 @@ function titleCase(label: string): string {
 function totalOf(result: any): number | null {
   const raw = result?.total_metric
     ?? result?.totals?.[result?.metric === "income" ? "income" : "expense"];
-  if (raw != null) {
-    const value = Number(raw);
-    return Number.isFinite(value) ? value : null;
-  }
-  // Retrato do período ("sobrou ou faltou"): o total do período é o resultado da rotina, receitas menos gastos,
-  // os mesmos dois números mostrados no bloco. Saldo disponível é estoque, nunca entra numa soma de meses.
-  const income = Number(result?.current_month_income);
-  const expense = Number(result?.current_month_expense);
-  if (result?.current_month_income != null && result?.current_month_expense != null
-    && Number.isFinite(income) && Number.isFinite(expense)) {
-    return Math.round((income - expense) * 100) / 100;
-  }
-  return null;
+  if (raw == null) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
 }
 
 function money(value: number): string {
@@ -50,7 +40,7 @@ export function wantsPeriodSum(text: string): boolean {
   return SUM_INTENT.test(t);
 }
 
-type PeriodBlock = { label: string; text: string; total: number | null; isResult: boolean };
+type PeriodBlock = { label: string; text: string; total: number | null };
 
 function collectBlocks(args: {
   outcomes: MultiPeriodOutcome[];
@@ -64,8 +54,7 @@ function collectBlocks(args: {
       if (outcome.status !== "ok") continue;
       const text = semanticBlockText(outcome.engine, outcome.result);
       if (!text || !text.trim()) continue;
-      const r = outcome.result as any;
-      blocks.push({ label, text: text.trim(), total: totalOf(r), isResult: r?.total_metric == null && r?.current_month_income != null });
+      blocks.push({ label, text: text.trim(), total: totalOf(outcome.result) });
     }
   }
   return blocks;
@@ -135,20 +124,6 @@ export function multiPeriodText(args: {
   if (args.combine === "average" && !args.comparison_intent) {
     const result = combinePeriodTotals(blocks.map((b) => b.total), "average");
     if (result) lines.unshift(combineHeadline(result, args.monthly ? "mês" : "período"));
-  }
-
-  // Soma do resultado de cada mês ("no acumulado, sobrou ou faltou?"): diz o sentido e o valor.
-  const resultSum = (args.combine === "sum" || (args.combine == null && args.sum_intent)) && !args.comparison_intent
-    && blocks.every((b) => b.isResult);
-  if (resultSum) {
-    const sum = combinePeriodTotals(blocks.map((b) => b.total), "sum");
-    if (sum) {
-      const count = COUNT_WORDS[blocks.length] ?? String(blocks.length);
-      lines.unshift(sum.value >= 0
-        ? `*No acumulado dos ${count} períodos, sobrou ${money(sum.value)}* (receitas menos gastos de cada um).`
-        : `*No acumulado dos ${count} períodos, faltou ${money(Math.abs(sum.value))}* (receitas menos gastos de cada um).`);
-      return lines.join("\n\n").trim();
-    }
   }
 
   // Soma pedida ("somando", "juntos", "no total"): o total dos períodos vem dos mesmos números mostrados acima.

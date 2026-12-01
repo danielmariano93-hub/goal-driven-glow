@@ -62,7 +62,7 @@ import { executeDeterministicCapability } from "./DeterministicAnswers.ts";
 import { resolveV2DeterministicReadCapability } from "./V2DeterministicHumanGate.ts";
 import { resolveBrainAdvisory } from "./BrainAdvisoryBridge.ts";
 import { resolvePeriodExpressions } from "../../analytics/multiPeriodResolver.ts";
-import { splitWholeMonths } from "./PeriodCalculator.ts";
+import { mergeContiguous, splitWholeMonths } from "./PeriodCalculator.ts";
 import { alignTurnPeriods, sameWindowComparison } from "./SameWindowGuard.ts";
 import { groundComparisonTurn, scopeForSingleComparison } from "./IndependentTemporalOracle.ts";
 import { createTopicRepository, keywordsOf, type TopicRepository } from "./TopicRepository.ts";
@@ -1360,15 +1360,23 @@ async function executeContract(
   const splitMonths = periodCombine === "average" && resolvedPeriodList.length === 1
     ? splitWholeMonths(resolvedPeriodList[0])
     : null;
-  const executionPeriods = splitMonths ?? resolvedPeriodList;
+  // Resultado acumulado (receitas − gastos): meses contíguos viram UMA janela; receitas e gastos rodam uma vez
+  // cada sobre ela (cabe no limite de consultas e a conta é a mesma).
+  const netWindow = periodCombine === "net" && resolvedPeriodList.length >= 2
+    ? mergeContiguous(resolvedPeriodList)
+    : null;
+  const netPeriod = netWindow
+    ? { ...resolvedPeriodList[0], from: netWindow.from, to: netWindow.to, label: `${resolvedPeriodList[0].label ?? ""} a ${resolvedPeriodList[resolvedPeriodList.length - 1].label ?? ""}`.trim() }
+    : null;
+  const executionPeriods = splitMonths ?? (netPeriod ? [netPeriod] : resolvedPeriodList);
   // A resolved temporal relation is a grounding fact, not a second LLM
   // interpretation. Keep the legacy contract temporal proof in sync with the
   // exact pair the deterministic engine will use. Never change entity/metric.
   const groundedTurn = requestedMonthComparison
     ? groundComparisonTurn(contract, requestedMonthComparison)
-    : splitMonths
-      // As janelas executadas passam a ser os meses; o contrato registra exatamente essas janelas.
-      ? { ...contract, focus: { ...contract.focus, period_expressions: splitMonths.map((m) => `${m.from}..${m.to}`) } }
+    : splitMonths || netPeriod
+      // As janelas executadas passam a ser essas; o contrato registra exatamente essas janelas.
+      ? { ...contract, focus: { ...contract.focus, period_expressions: (splitMonths ?? [netPeriod!]).map((m) => `${m.from}..${m.to}`) } }
       : contract;
   const acts = dialogueActsFromContract(contract) as DialogueActLabel[];
   const constraints = constraintsFromContract(contract, canonical);
@@ -1385,9 +1393,9 @@ async function executeContract(
     acts,
     constraints,
     period: {
-      from: basePeriod.from,
-      to: basePeriod.to,
-      label: basePeriod.label,
+      from: (netPeriod ?? basePeriod).from,
+      to: (netPeriod ?? basePeriod).to,
+      label: (netPeriod ?? basePeriod).label,
     },
     comparison_period: resolvedComparisonPeriod,
     periods: executionPeriods.length >= 2 ? executionPeriods : null,
@@ -1408,9 +1416,9 @@ async function executeContract(
       const compiled = compileFinancialReadFromTurn({
         turn: groundedTurn,
         period: {
-          from: basePeriod.from,
-          to: basePeriod.to,
-          label: basePeriod.label ?? "período solicitado",
+          from: (netPeriod ?? basePeriod).from,
+          to: (netPeriod ?? basePeriod).to,
+          label: (netPeriod ?? basePeriod).label ?? "período solicitado",
         },
         comparison_period: resolvedComparisonPeriod
           ? {
