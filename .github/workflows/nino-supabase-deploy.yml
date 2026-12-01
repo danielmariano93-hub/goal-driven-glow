@@ -318,6 +318,27 @@ jobs:
             --header "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" --header "Content-Type: application/json" \
             --data "{\"query\":\"select public.ops_mark_deploy('end', '${GITHUB_SHA::7}')\"}" || true
 
+      - name: Database function contract (pgcrypto search_path)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Função do banco que chama pgcrypto (gen_random_bytes, digest...) sem `extensions` no search_path falha em
+          # runtime ("function does not exist"), como o painel do WhatsApp (#511). Vazio = ok; a consulta só lê pg_proc.
+          body=$(curl --silent --show-error --max-time 30 \
+            --request POST "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/database/query" \
+            --header "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" --header "Content-Type: application/json" \
+            --data '{"query":"select function_name, search_path from public.ops_pgcrypto_search_path_violations()"}') || {
+              echo "::warning::não foi possível consultar o contrato de funções do banco"; exit 0; }
+          echo "$body"
+          if echo "$body" | grep -q '"function_name"'; then
+            echo "::error::função do banco usa pgcrypto sem o schema extensions no search_path: $body"
+            exit 1
+          fi
+          if ! echo "$body" | grep -q '^\[\]$'; then
+            echo "::warning::resposta inesperada do contrato de funções (função ainda não criada?): $body"
+          fi
+
       - name: Deployment receipt
         run: |
           echo "revision=${GITHUB_SHA}"

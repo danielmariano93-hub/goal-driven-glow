@@ -729,8 +729,8 @@ async function runTurn(input: HandleTurnInput): Promise<HandleTurnResult> {
   if (conversational.kind && !emotionalAnswerExpected && !protectedAnalytical.is_protected && !(await tctx.pending())) {
 
     const firstName = await guard(async () => {
-      const { data } = await sb.from("profiles").select("full_name").eq("id", input.user_id).maybeSingle();
-      const full = String((data as any)?.full_name ?? "").trim();
+      const { data } = await sb.from("profiles").select("display_name").eq("id", input.user_id).maybeSingle();
+      const full = String((data as any)?.display_name ?? "").trim();
       return full ? full.split(/\s+/)[0] : null;
     }, (m) => metrics.errors.push("conv_profile:" + m), null);
 
