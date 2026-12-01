@@ -14,13 +14,9 @@ import {
 } from "../../finance-core/facts.ts";
 import { buildMerchantResolver, type MerchantAliasRow } from "../../finance-core/merchant.ts";
 import type { AnticipatedInstallment, ExecutiveInput, LedgerEntry } from "./engine.ts";
+import { LEDGER_COLUMNS } from "../../finance-core/ledgerColumns.ts";
 
-const TX_COLUMNS = [
-  "id", "account_id", "category_id", "type", "status", "amount", "occurred_at",
-  "description", "transfer_group_id", "payment_method", "credit_card_id",
-  "settles_card_id", "movement_kind", "posted_at", "competence_date", "economic_competence_date", "installment_anticipated", "refund_of_transaction_id",
-  "purchase_date", "purchase_group_id", "installment_number", "installments_total",
-].join(",");
+const TX_COLUMNS = LEDGER_COLUMNS;
 
 /**
  * Dia em que o gasto de CARTÃO aparece nos gráficos diários/semanais: o dia da compra (`report_evolution.v3`).

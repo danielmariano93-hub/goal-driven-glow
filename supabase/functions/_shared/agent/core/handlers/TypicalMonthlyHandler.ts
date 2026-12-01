@@ -22,12 +22,9 @@ import {
 import type { FinancialQueryV3 } from "../FinancialIRv3.ts";
 import type { ExecutedIR } from "../SemanticPreservation.ts";
 import { DIVERGENCE_ALERT_PCT, MIN_MONTHS_FOR_HABIT } from "../resolvers/AssessorDefaults.ts";
+import { LEDGER_COLUMNS } from "../../../finance-core/ledgerColumns.ts";
 
-const TX_COLUMNS = [
-  "id", "category_id", "type", "status", "amount", "occurred_at",
-  "transfer_group_id", "payment_method", "credit_card_id", "settles_card_id",
-  "movement_kind", "competence_date", "economic_competence_date", "installment_anticipated", "refund_of_transaction_id",
-].join(",");
+const TX_COLUMNS = LEDGER_COLUMNS;
 
 export type MonthlyBucket = { month: string; total: number; has_data: boolean };
 

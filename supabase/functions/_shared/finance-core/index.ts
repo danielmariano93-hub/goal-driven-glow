@@ -1,6 +1,7 @@
 // GERADO POR scripts/sync-finance-core.mjs — NÃO EDITAR À MÃO.
 // Fonte canônica: src/lib/engine/<module>.ts (finance_contract.v4)
 export const FINANCE_CONTRACT_VERSION = "finance_contract.v4";
+export * from "./ledgerColumns.ts";
 export * from "./facts.ts";
 export * from "./canonicalFacts.ts";
 export * from "./engineEnvelope.ts";
