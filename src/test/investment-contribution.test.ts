@@ -24,6 +24,13 @@ describe("aporte em investimento — incidente 02/12", () => {
     const asked = `${ASK_WHICH_MARKER} *R$ 1.500,00*?\n\n• Fundo de Investimentos\n• CDB DI Itaú`;
     expect(detectInvestmentContribution({ text: "no fundo", previousNinoText: asked, investments })).toMatchObject({ amount: 1500, investment: { id: "f" }, source: "ask_which_reply" });
   });
+  it("o valor vem da linha da pergunta, mesmo com outros números antes (aviso) e com a pergunta guardada na memória", () => {
+    const aviso = "Você economizou R$ 521,04 em novembro. Quer direcionar para investimento?";
+    const asked = `${ASK_WHICH_MARKER} *R$ 1.500,00*?`;
+    expect(detectInvestmentContribution({ text: "no fundo", previousNinoText: `${aviso}\n${asked}`, investments })).toMatchObject({ amount: 1500 });
+    // Forma da memória da conversa (sem a mensagem de saída no histórico).
+    expect(detectInvestmentContribution({ text: "CDB", previousNinoText: `${aviso}\n\n${ASK_WHICH_MARKER} R$ 1500?`, investments })).toMatchObject({ amount: 1500, source: "ask_which_reply" });
+  });
   it("não confunde com resgate, com lançamento comum nem com pergunta sem valor", () => {
     expect(detectInvestmentContribution({ text: "resgatar 1.000 do CDB", investments })).toBeNull();
     expect(detectInvestmentContribution({ text: "gastei 50 no mercado", investments })).toBeNull();

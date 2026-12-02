@@ -634,15 +634,23 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
   if (!pending && await isEnabled("investment_contribution_v1", input.user_id).catch(() => false)) {
     const investments = await loadInvestmentChoices(sb, input.user_id).catch(() => []);
     const lastNino = [...history].reverse().find((turn) => turn.role === "assistant")?.content ?? "";
+    // A pergunta "em qual investimento?" também fica na memória da conversa (30 min), porque nem todo canal guarda a
+    // mensagem de saída no histórico (na simulação de 02/12 a resposta "Tesouro Selic" chegou sem contexto).
+    const ask = memory?.investment_ask ?? null;
+    const askFresh = ask && Date.now() - Date.parse(ask.asked_at) < 30 * 60_000;
+    const askText = askFresh ? `${ASK_WHICH_MARKER} R$ ${String(ask.amount).replace(".", ",")}?` : "";
     const intent = detectInvestmentContribution({
       text: input.text,
-      previousNinoText: [recentProactive?.body ?? "", lastNino].join("\n"),
+      previousNinoText: [recentProactive?.body ?? "", lastNino, askText].join("\n"),
       investments,
     });
     if (intent?.amount) {
       const value = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(intent.amount);
       let reply: string;
       let toolCalls: Array<{ tool_name: string; args?: any; result?: any; ok: boolean; error?: string | null }> = [];
+      if (session_id) {
+        await saveConversationMemory(sb, session_id, { investment_ask: intent.investment ? null : { amount: intent.amount, asked_at: new Date().toISOString() } }).catch(() => null);
+      }
       if (!intent.investment) {
         reply = [`${ASK_WHICH_MARKER} *${value}*?`, "", ...investments.slice(0, 8).map((inv) => `• ${inv.name}`), "", "Responda com o nome do investimento."].join("\n");
       } else {
