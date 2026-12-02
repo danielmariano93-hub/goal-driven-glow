@@ -308,6 +308,21 @@ async function history(sb: SupabaseClient, userId: string): Promise<DeliveryHist
   return (data as DeliveryHistory[] | null) ?? [];
 }
 
+// home_feed_dedupe.v1 (A5) — o card de prioridade da Home é onde o ciclo fecha (12 "agi" em 66 vistos em 45 dias),
+// enquanto as notificações de aviso no sino quase nunca são abertas. O que já está no card não vira também
+// notificação no sino; lembretes de recorrência, divisão e metas seguem no sino (não passam por aqui).
+export function coveredByHomeFeed(candidate: { dedup_key?: string | null; evidence?: unknown }, feed: Set<string>): boolean {
+  if (!feed.size) return false;
+  const evidence = (candidate.evidence ?? {}) as Record<string, unknown>;
+  const fingerprint = String(evidence.situation_fingerprint ?? candidate.dedup_key ?? "");
+  return Boolean(fingerprint) && feed.has(fingerprint);
+}
+
+async function loadHomeFeedFingerprints(sb: SupabaseClient, userId: string): Promise<Set<string>> {
+  const { data } = await sb.from("nino_priority_feed").select("fingerprint").eq("user_id", userId).limit(20);
+  return new Set(((data as Array<{ fingerprint?: string }> | null) ?? []).map((row) => String(row.fingerprint ?? "")).filter(Boolean));
+}
+
 // proposed_action.v1 (A2) — o aviso carrega uma ação pronta; o "sim" passa pelo caminho único de confirmação.
 // Só com a bandeira da pessoa, só se a conversa do WhatsApp existe e NÃO há outra pendência aberta (nunca atropela um
 // lançamento que a pessoa está confirmando).
@@ -562,6 +577,9 @@ export async function dispatchSuggestions(
   const rollout: Array<"app" | "whatsapp"> = opts.channels?.length ? opts.channels : ["app", "whatsapp"];
   const targets: Array<"app" | "whatsapp"> = opts.channel ? [opts.channel] : ["app", "whatsapp"];
   const dryRun = dryRunEarly;
+  const homeFeed = await isEnabled("home_feed_dedupe_v1", userId).catch(() => false)
+    ? await loadHomeFeedFingerprints(sb, userId).catch(() => new Set<string>())
+    : new Set<string>();
 
   const { data: link, error: linkError } = await sb.from("whatsapp_links")
     .select("phone_e164").eq("user_id", userId).eq("status", "active")
@@ -590,6 +608,8 @@ export async function dispatchSuggestions(
         // política/template/narrativa (evita custo de LLM em mensagem que nunca sai).
         : target === "whatsapp" && !(link as any)?.phone_e164
         ? "no_active_whatsapp_link"
+        : target === "app" && coveredByHomeFeed(candidate, homeFeed)
+        ? "covered_by_home_feed"
         : null;
       if (gate) {
         if (gate === "awaiting_manual_approval") awaitingApproval = true;
