@@ -70,7 +70,7 @@ import { resolveConversation, type ResolverOutput } from "./ConversationResolver
 import { detectContinuationOffer, resolveContinuation } from "./ContinuationContract.ts";
 import { detectExpectation } from "./ConversationExpectation.ts";
 import { learnFromTurn } from "./LearningLoop.ts";
-import { loadBrainUserContext } from "./BrainUserContext.ts";
+import { loadBrainMemory } from "./BrainUserContext.ts";
 import { resolveNarrowDeterministicTurn } from "./NarrowDeterministicGate.ts";
 import { compileDeterministicConversationTurn } from "./DeterministicConversationCompiler.ts";
 import {
@@ -85,7 +85,9 @@ import { verifyFinancialFulfillment } from "./ContractFulfillmentGate.ts";
 import { resolveGroundedComparisonFollowup } from "./GroundedComparisonFollowup.ts";
 import { applyImplicitPeriodToClarification, resolveImplicitPeriod } from "./ImplicitPeriodPolicy.ts";
 import { comparablePrevious } from "../../analytics/periodResolver.ts";
-import { remember } from "./MemoryStore.ts";
+import type { MemoryFact } from "./MemoryStore.ts";
+import { writeDurableMemory } from "./MemoryWriter.ts";
+import { buildRelationshipContext } from "../../finance-core/memoryProfile.ts";
 import { canonicalLifeKey } from "../../finance-core/memoryKeys.ts";
 import {
   composeConversationalReply, type ComposeKind, type ComposeResult,
@@ -577,16 +579,18 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     ? createTopicRepository({ sb, user_id: input.user_id, conversation_id: input.conversation_id })
     : null;
 
-  const [loadedHistory, rawMemory, workflow, durableUserContext, recentTopics, quotedTopic] = await Promise.all([
+  const [loadedHistory, rawMemory, workflow, brainMemory, recentTopics, quotedTopic] = await Promise.all([
     loadHistory(sb, input.conversation_id, { limit: 16, excludeMessageId: input.inbound_message_id }).catch(() => []),
     loadConversationMemory(sb, session_id ?? null).catch(() => null),
     loadWorkflow(sb, { user_id: input.user_id, conversation_id: input.conversation_id }).catch(() => null),
-    loadBrainUserContext(sb, input.user_id).catch(() => null),
+    loadBrainMemory(sb, input.user_id).catch(() => ({ context: null, facts: [] as MemoryFact[] })),
     topicRepo ? topicRepo.listRecent(12).catch(() => []) : Promise.resolve([]),
     topicRepo && input.reply_context?.quoted_message_id
       ? topicRepo.findByMessageId(input.reply_context.quoted_message_id).catch(() => null)
       : Promise.resolve(null),
   ]);
+  const durableUserContext = brainMemory.context;
+  const memoryFacts = brainMemory.facts;
   const history = input.channel === "app"
     ? loadedHistory
     : withoutCurrentTurn(loadedHistory, input.text);
@@ -773,11 +777,17 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     });
   }
 
-  const [composerEnabled, memoryEnabled, advisorEnabled] = await Promise.all([
+  const [composerEnabled, memoryEnabled, advisorEnabled, memoryLayersEnabled] = await Promise.all([
     isEnabled("conversational_composer_v1", input.user_id).catch(() => false),
     isEnabled("relationship_memory_v1", input.user_id).catch(() => false),
     isEnabled("advisor_reasoning_v1", input.user_id).catch(() => false),
+    isEnabled("memory_v2", input.user_id).catch(() => false),
   ]);
+  // memory_layers.v1 (C3): o compositor recebe o PERFIL curto (≤ 600) em toda resposta e só os episódios do assunto,
+  // em vez do JSON de até 3.500 caracteres. O cérebro continua recebendo o JSON (preferências estruturadas).
+  const relationshipContext = memoryLayersEnabled
+    ? buildRelationshipContext(memoryFacts, input.text, new Date())
+    : durableUserContext;
 
   const evidenceCache = createTurnEvidenceCache();
   const ctx: ContractExecutionContext = {
@@ -853,7 +863,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
       // Explicar um aviso é falar SÓ do aviso: memória de relacionamento e conversas antigas faziam o
       // Nino atribuir "caixa negativo" a avisos que nunca falaram disso.
       history: (composeKind === "explain" ? history.slice(-2) : history).map((turn: any) => ({ role: turn.role === "user" ? "user" : "assistant", content: String(turn.content ?? "") })),
-      relationship_context: composeKind === "explain" ? null : durableUserContext,
+      relationship_context: composeKind === "explain" ? null : relationshipContext,
       deterministic_body: merged.composable_body,
       evidence: merged.evidence,
       allow_offer: suggestionsAllowed(durableUserContext),
@@ -888,7 +898,8 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
       // memory_keys.v1: a chave nasce do texto da nota (o modelo inventava uma chave por turno e duplicava a nota).
       const key = canonicalLifeKey(String(note.kind ?? ""), String(note.note ?? ""));
       if (!key) continue;
-      const saved = await remember(sb, {
+      // memory_layers.v1 (C2): porta única de gravação (sanitização, filtro sensível, contagem de inferências).
+      const saved = await writeDurableMemory(sb, {
         user_id: input.user_id,
         kind: "context",
         key,
@@ -902,7 +913,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
         source: "user",
         visibility: "user",
       }).catch(() => null);
-      if (saved) rememberedNotes += 1;
+      if (saved?.fact) rememberedNotes += 1;
     }
   }
 

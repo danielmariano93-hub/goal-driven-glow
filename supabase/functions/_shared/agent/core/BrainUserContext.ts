@@ -106,14 +106,22 @@ export async function loadBrainUserContext(
   sb: SupabaseClient,
   userId: string,
 ): Promise<string | null> {
+  return (await loadBrainMemory(sb, userId)).context;
+}
+
+/** Uma leitura só: o JSON do cérebro (como antes) e os fatos crus para o perfil em camadas (memory_layers.v1). */
+export async function loadBrainMemory(
+  sb: SupabaseClient,
+  userId: string,
+): Promise<{ context: string | null; facts: MemoryFact[] }> {
   try {
     const [preferences, facts] = await Promise.all([
       loadPreferences(sb, userId),
       recall(sb, userId, { kind: [...BRAIN_MEMORY_KINDS], limit: 50 }),
     ]);
-    return serializeBrainUserContext(preferences, facts);
+    return { context: serializeBrainUserContext(preferences, facts), facts };
   } catch (error) {
     console.warn("[brain-user-context] load_failed", String(error).slice(0, 180));
-    return null;
+    return { context: null, facts: [] };
   }
 }

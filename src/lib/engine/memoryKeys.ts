@@ -17,7 +17,7 @@ export function normalizeNoteText(note: string): string {
   return out.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80);
 }
 
-const TOPICS = new Set(["preference", "concern", "plan", "constraint", "goal_priority", "tone", "contact_window", "life_plan"]);
+const TOPICS = new Set(["preference", "concern", "plan", "constraint", "goal_priority", "tone", "contact_window", "life_plan", "life_event", "family", "work"]);
 
 export function canonicalLifeKey(topic: string, note: string): string | null {
   const slug = normalizeNoteText(note);

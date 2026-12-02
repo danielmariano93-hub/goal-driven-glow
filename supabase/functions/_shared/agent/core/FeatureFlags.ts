@@ -58,7 +58,8 @@ export type FlagName =
   | "delivery_outcomes_v1"
   | "proactive_actions_v1"
   | "proactive_events_v1"
-  | "home_feed_dedupe_v1";
+  | "home_feed_dedupe_v1"
+  | "memory_v2";
 
 const DEFAULTS: Record<FlagName, boolean> = {
   artifacts_v2_strict: false,
@@ -111,6 +112,7 @@ const DEFAULTS: Record<FlagName, boolean> = {
   proactive_actions_v1: false,
   proactive_events_v1: false,
   home_feed_dedupe_v1: false,
+  memory_v2: false,
 };
 
 const ROLLOUT_FLAGS = new Set<FlagName>([
@@ -142,6 +144,7 @@ const ROLLOUT_FLAGS = new Set<FlagName>([
   "proactive_actions_v1",
   "proactive_events_v1",
   "home_feed_dedupe_v1",
+  "memory_v2",
 ]);
 
 let cache: { at: number; map: Record<string, boolean> } | null = null;
