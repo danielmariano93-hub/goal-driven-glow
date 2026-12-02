@@ -133,6 +133,15 @@ export const SCENARIOS = [
   { id: "Q18", area: "multi_passo", level: 2, applies: (c) => hasKey(c.t, "sum3:exp"), turns: (c) => [`qual o total gasto em ${monthName(c.ref, 3)}, ${monthName(c.ref, 2)} e ${monthName(c.ref, 1)} juntando tudo?`], expect: (c) => num(c.t, "sum3:exp") },
   { id: "Q19", area: "receita_mes", level: 2, applies: (c) => c.t["cnt:M2"] > 0, turns: () => ["quanto entrou de dinheiro no mês retrasado?"], expect: (c) => num(c.t, "inc:M2") },
   { id: "Q20", area: "multi_passo", level: 3, applies: (c) => hasKey(c.t, "avg3:exp"), turns: (c) => [`de ${monthName(c.ref, 3)} a ${monthName(c.ref, 1)}, quanto gastei por mês em média?`], expect: (c) => num(c.t, "avg3:exp") },
+  // Frases reais da conversa de 02/12 que deram errado (lista de hábitos, metas de mês fechado, objetivos, aporte).
+  // Ficam fixas: cada publicação precisa acertar estas perguntas com os dados semeados da persona.
+  { id: "U01", area: "habitos", level: 1, applies: (c) => c.p.habits?.length > 0, turns: () => ["quais são meus hábitos?"], expect: (c) => ({ kind: "contains", text: (c.p.habits ?? []).map((h) => h.title) }) },
+  { id: "U02", area: "habitos", level: 2, applies: (c) => c.p.habits?.length > 0, turns: () => ["me lista os hábitos que eu tô acompanhando"], expect: (c) => ({ kind: "contains", text: (c.p.habits ?? []).map((h) => h.title) }) },
+  { id: "U03", area: "metas_categoria", level: 2, applies: (c) => (c.t["sgsav:M1"] ?? 0) > 0, turns: (c) => [`quanto eu economizei em ${monthName(c.ref, 1)} com as metas?`], expect: (c) => num(c.t, "sgsav:M1") },
+  { id: "U04", area: "metas_categoria", level: 3, applies: (c) => (c.p.spending_goals?.length ?? 0) > 0, turns: (c) => [`como fecharam minhas metas de gasto em ${monthName(c.ref, 1)}?`], expect: (c) => ({ numbers: (c.p.spending_goals ?? []).map((g) => `sgact:M1:${g.category}`).filter((k) => (c.t[k] ?? 0) > 0) }) },
+  { id: "U05", area: "metas", level: 3, applies: (c) => c.p.goals?.length > 0, turns: () => ["como estão minhas metas?", "e os objetivos?"], expect: (c) => ({ kind: "contains", text: (c.p.goals ?? []).map((g) => g.name) }) },
+  { id: "U06", area: "aporte", level: 3, applies: (c) => (c.p.investments?.length ?? 0) > 1, turns: () => ["quero direcionar 1.500 para investimento"], expect: (c) => ({ kind: "contains", text: (c.p.investments ?? []).map((i) => i.name) }) },
+  { id: "U07", area: "aporte", level: 3, applies: (c) => (c.p.investments?.length ?? 0) > 1, turns: (c) => ["quero direcionar 1.500 para investimento", c.p.investments?.[0]?.name ?? ""], expect: (c) => ({ kind: "contains", text: ["1.500", c.p.investments?.[0]?.name ?? "", "confirma"] }) },
   // ---------- Conjunto de perguntas novas (held-out) ----------
   // REGRA: estes cenários medem o Nino em frases que NUNCA serviram para criar regra. Não se corrige o Nino para uma frase
   // daqui. Quando um deles falhar, a correção tem de cobrir a família do erro e a prova é um cenário novo (fora de "H").
