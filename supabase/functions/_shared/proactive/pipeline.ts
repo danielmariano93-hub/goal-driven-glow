@@ -50,7 +50,8 @@ import { hasActivePlan, loadAcceptedDayPlans, loadActivePlanRows, loadAcceptedCo
 import { buildWeekdayProjection, isWeekdayNudgeWindow, weekdayNudgeSituation } from "./weekdayNudge.ts";
 import { benefitSituations, isBenefitAlertWindow, loadBenefitState } from "./benefitSituations.ts";
 import { spendingGoalSituations } from "./spendingGoalSituations.ts";
-import { usageFromDeliveries, withPyramid } from "./pillars.ts";
+import { pyramidLevelOf, usageFromDeliveries, withPyramid } from "./pillars.ts";
+import { proposeActionFor } from "../finance-core/proposedAction.ts";
 import { loadDispatchGateInputs, makeCanDispatch } from "./dispatchGate.ts";
 import { loadSpendingGoalContext, readGoals } from "../spendingGoals/runtime.ts";
 import {
@@ -187,9 +188,18 @@ export async function runMultiFinanceProactive(
     channels?: Array<"app" | "whatsapp">;
     budget?: AttentionBudget;
     repeatWindowDays?: number;
+    /** Relógio injetável (cenários sintéticos de evento). Padrão: agora. */
+    now?: Date;
+    /** Só em simulação (persist=false): bandeiras ligadas para a rodada, sem tocar no banco. */
+    forceFlags?: string[];
   } = {},
 ): Promise<MultiFinanceRunResult> {
   const persist = opts.persist !== false;
+  const now = opts.now ?? new Date();
+  const forced = new Set(persist ? [] : (opts.forceFlags ?? []));
+  const flagOn = (name: string) => forced.has(name)
+    ? Promise.resolve(true)
+    : import("../agent/core/FeatureFlags.ts").then((m) => m.isEnabled(name as never, userId)).catch(() => false);
   const channels = opts.channels ?? ["app"];
   const base = await buildMultiFinanceProactiveContext(sb, userId);
   // Reaproveita o que já está calculado: highlights do snapshot vigente e a
@@ -320,16 +330,15 @@ export async function runMultiFinanceProactive(
     // delivery_outcome.v1: o resultado das entregas (WhatsApp e app) entra no mesmo aprendizado do card da Home.
     Promise.all([
       loadPriorityEvents(sb, userId).catch(() => []),
-      import("../agent/core/FeatureFlags.ts")
-        .then((m) => m.isEnabled("delivery_outcomes_v1", userId))
+      flagOn("delivery_outcomes_v1")
         .then((on) => on ? loadDeliveryOutcomeEvents(sb, userId) : [])
         .catch(() => []),
     ]).then(([home, deliveries]) => [...home, ...deliveries]),
     loadDismissedTopics(sb, userId).catch(() => [] as string[]),
     // Aviso matinal só é avaliado de manhã (economiza a leitura no resto do dia).
-    isWeekdayNudgeWindow(new Date()) ? loadNudgeTransactions(sb, userId, ctx.as_of).catch(() => []) : Promise.resolve([]),
-    isReminderHour(new Date()) ? loadCardCycles(sb, userId).catch(() => []) : Promise.resolve([]),
-    isDiscoveryHour(new Date()) ? loadDiscoveryInputs(sb, userId).catch(() => null) : Promise.resolve(null),
+    isWeekdayNudgeWindow(now) ? loadNudgeTransactions(sb, userId, ctx.as_of).catch(() => []) : Promise.resolve([]),
+    isReminderHour(now) ? loadCardCycles(sb, userId).catch(() => []) : Promise.resolve([]),
+    isDiscoveryHour(now) ? loadDiscoveryInputs(sb, userId).catch(() => null) : Promise.resolve(null),
   ]);
   // nino_priority_learning.v1 — o que a pessoa fez com os destaques.
   const priorityLearning = learnFromPriorityEvents(priorityEvents);
@@ -360,7 +369,7 @@ export async function runMultiFinanceProactive(
   const weekendForecasts = nudgeTransactions.length
     ? buildWeekendForecasts(nudgeTransactions, ctx.as_of, nudgeGoals).filter((f) => !decidedInApp.has(f.category) && !notALimitCase(f.category))
     : [];
-  const weekendForecast = weekendForecastSituation(weekendForecasts, ctx, new Date());
+  const weekendForecast = weekendForecastSituation(weekendForecasts, ctx, now);
   if (weekendForecast) refined.push(weekendForecast);
   // nino_weekend_recap.v1 — segunda de manhã: previsto x realizado do fim de semana (só se a previsão foi entregue).
   const recapFriday = (() => {
@@ -376,17 +385,15 @@ export async function runMultiFinanceProactive(
       ...(await loadCommitmentForecasts(sb, userId, recapFriday).catch(() => [])).filter((row) => !covered.has(row.forecast.category)),
     ];
     const accepted = await loadAcceptedCommitments(sb, userId, recapFriday).catch(() => ({}));
-    const recap = weekendRecapSituation(buildWeekendRecaps(delivered, nudgeTransactions, ctx.as_of, nudgeGoals, accepted), ctx, new Date());
+    const recap = weekendRecapSituation(buildWeekendRecaps(delivered, nudgeTransactions, ctx.as_of, nudgeGoals, accepted), ctx, now);
     if (recap) refined.push(recap);
   }
   const nudgeProjection = nudgeTransactions.length
     ? buildWeekdayProjection(nudgeTransactions, ctx.as_of, nudgeGoals, weekendCoveredCategories(weekendForecasts.slice(0, 3)))
     : null;
-  let nudge = weekdayNudgeSituation(nudgeProjection, ctx, new Date());
+  let nudge = weekdayNudgeSituation(nudgeProjection, ctx, now);
   // nino_day_plan_offer.v1 — por usuário, desligado por padrão: sem a flag o aviso é exatamente o anterior.
-  const dayPlanOn = await import("../agent/core/FeatureFlags.ts")
-    .then((m) => m.isEnabled("critical_day_plan_v1", userId))
-    .catch(() => false);
+  const dayPlanOn = await flagOn("critical_day_plan_v1");
   if (dayPlanOn) {
     try {
       // Um plano ativo por vez: com um plano proposto/combinado em andamento, o aviso sai sem convite novo.
@@ -396,7 +403,7 @@ export async function runMultiFinanceProactive(
       const yesterday = new Date(Date.parse(`${ctx.as_of}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
       if (nudgeTransactions.length && new Date(`${yesterday}T12:00:00Z`).getUTCDay() !== 5) {
         const plans = await loadAcceptedDayPlans(sb, userId, yesterday);
-        const recap = dayPlanRecapSituation(buildDayPlanRecaps(plans, nudgeTransactions), ctx, new Date());
+        const recap = dayPlanRecapSituation(buildDayPlanRecaps(plans, nudgeTransactions), ctx, now);
         if (recap) refined.push(recap);
       }
     } catch (error) {
@@ -406,7 +413,7 @@ export async function runMultiFinanceProactive(
   if (nudge) refined.push(nudge);
   // nino_reminders.v1 — avisar ANTES: contas do dia, fatura, fechamento, meio do mês.
   const known = new Set(refined.map((situation) => situation.fingerprint));
-  const reminders = reminderSituations(ctx, new Date(), cardCycles).filter((situation) => !known.has(situation.fingerprint));
+  const reminders = reminderSituations(ctx, now, cardCycles).filter((situation) => !known.has(situation.fingerprint));
   // Com o lembrete explícito da conta, a antecipação genérica do mesmo
   // vencimento (hoje/amanhã) sai: a pessoa recebe um aviso, não dois.
   if (reminders.some((situation) => situation.communication_kind === "bill_due_reminder")) {
@@ -415,29 +422,27 @@ export async function runMultiFinanceProactive(
   }
   refined.push(...reminders);
   // charge_events.v1 (A3) — gatilho por acontecimento: cobrança duplicada que acabou de entrar (piloto por bandeira).
-  const eventsOn = await import("../agent/core/FeatureFlags.ts")
-    .then((m) => m.isEnabled("proactive_events_v1", userId))
-    .catch(() => false);
+  const eventsOn = await flagOn("proactive_events_v1");
   if (eventsOn) {
     const charges = await loadRecentCharges(sb, userId, ctx.as_of).catch((error) => {
       console.warn("[proactive] charge events skipped", String((error as Error)?.message ?? error).slice(0, 160));
       return [];
     });
     const knownCharges = new Set(refined.map((situation) => situation.fingerprint));
-    refined.push(...chargeEventSituations(charges, ctx, new Date()).filter((situation) => !knownCharges.has(situation.fingerprint)));
+    refined.push(...chargeEventSituations(charges, ctx, now).filter((situation) => !knownCharges.has(situation.fingerprint)));
   }
   // nino_benefit_alerts.v1 — Ticket Alimentação: avisa quando a projeção muda (estado novo = aviso novo).
-  if (isBenefitAlertWindow(new Date())) {
+  if (isBenefitAlertWindow(now)) {
     const benefitState = await loadBenefitState(sb, userId, ctx.as_of).catch(() => null);
     if (benefitState) {
       const knownBenefit = new Set(refined.map((situation) => situation.fingerprint));
-      refined.push(...benefitSituations(benefitState, ctx, new Date()).filter((situation) => !knownBenefit.has(situation.fingerprint)));
+      refined.push(...benefitSituations(benefitState, ctx, now).filter((situation) => !knownBenefit.has(situation.fingerprint)));
     }
   }
   // nino_spending_goals_comm.v1 — metas de gasto com submetas: intervir enquanto
   // ainda dá para corrigir o mês. A leitura rica substitui o aviso genérico de
   // teto da mesma meta (uma meta, uma mensagem).
-  if (((ctx.domains.goals as unknown[]) ?? []).length > 0 && isReminderHour(new Date())) {
+  if (((ctx.domains.goals as unknown[]) ?? []).length > 0 && isReminderHour(now)) {
     const goalSituations = await (goalContext ? Promise.resolve(goalContext) : loadSpendingGoalContext(sb, userId, ctx.as_of))
       .then((sg) => {
         const readings = readGoals(sg);
@@ -468,7 +473,7 @@ export async function runMultiFinanceProactive(
     usage: discovery?.usage ?? null,
     history: discovery?.history ?? { sent_tip_ids: [], last_sent_at: null },
     competing: refined,
-    now: new Date(),
+    now: now,
   });
   if (tip) refined = withoutDismissed([...refined, tip], dismissedTopics);
 
@@ -491,17 +496,13 @@ export async function runMultiFinanceProactive(
     : false;
   // nino_comm_pillars.v1 — por usuário, desligado por padrão: sem a flag o caminho é exatamente o anterior.
   // Import dinâmico: o leitor de flags usa o runtime do Deno e não deve entrar nos testes de unidade.
-  const pillarsOn = await import("../agent/core/FeatureFlags.ts")
-    .then((m) => m.isEnabled("comm_pillars_v1", userId))
-    .catch(() => false);
+  const pillarsOn = await flagOn("comm_pillars_v1");
   // comm_pyramid.v1 — por usuário; só vale junto dos pilares.
-  const pyramidOn = pillarsOn && await import("../agent/core/FeatureFlags.ts")
-    .then((m) => m.isEnabled("comm_pyramid_v1", userId))
-    .catch(() => false);
+  const pyramidOn = pillarsOn && await flagOn("comm_pyramid_v1");
   const gateInputs = pillarsOn ? await loadDispatchGateInputs(sb, userId).catch(() => null) : null;
   const { decisions, selected, ranked } = allocateAttention({
     pillars: pillarsOn
-      ? { usage: pyramidOn ? withPyramid(usageFromDeliveries(recentDeliveries, new Date()), recentDeliveries, new Date()) : usageFromDeliveries(recentDeliveries, new Date()) }
+      ? { usage: pyramidOn ? withPyramid(usageFromDeliveries(recentDeliveries, now), recentDeliveries, now) : usageFromDeliveries(recentDeliveries, now) }
       : undefined,
     canDispatch: gateInputs ? makeCanDispatch({ ...gateInputs, recent: recentDeliveries }) : undefined,
     whatsappSkip: dueChannelOn ? coveredByDueReminders : undefined,
@@ -583,6 +584,9 @@ export async function runMultiFinanceProactive(
           confidence: situation.confidence,
           score: situation.priority_score,
           reasons: situation.score_reasons,
+          // Avaliação de cenários de evento (A4): nível na pirâmide e a ação pronta que iria junto.
+          level: pyramidLevelOf(situation),
+          proposed_action: proposeActionFor({ kind: situation.communication_kind, evidence: situation.evidence }, ctx.as_of)?.confirm_text ?? null,
           decisions: decisions
             .filter((decision) => decision.fingerprint === situation.fingerprint)
             .map((decision) => `${decision.channel}:${decision.decision}:${decision.reason}`),

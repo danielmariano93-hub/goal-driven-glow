@@ -69,7 +69,7 @@ describe("ligações (contrato estático)", () => {
     expect(src).toMatch(/catch \(error\) \{\s*deliveryOutcomes = \{ error/);
   });
   it("o pipeline soma os resultados ao aprendizado só com a bandeira da pessoa", () => {
-    expect(read("supabase/functions/_shared/proactive/pipeline.ts")).toMatch(/isEnabled\("delivery_outcomes_v1", userId\)[\s\S]{0,80}loadDeliveryOutcomeEvents/);
+    expect(read("supabase/functions/_shared/proactive/pipeline.ts")).toMatch(/flagOn\("delivery_outcomes_v1"\)[\s\S]{0,80}loadDeliveryOutcomeEvents/);
   });
   it("a migração restringe os valores de resultado aos mesmos do código", () => {
     const sql = read("supabase/migrations/20261201190000_delivery_outcomes.sql");

@@ -172,7 +172,7 @@ export function orderByPillars(ranked: FinancialSituation[], usage: PillarUsage)
 export type PillarRound = { total: number; byPillar: Record<Pillar, number>; byLevel?: PyramidUsage };
 export const newPillarRound = (): PillarRound => ({ total: 0, byPillar: emptyCounts(), byLevel: emptyPyramidUsage() });
 
-function pyramidLevelOf(situation: Pick<FinancialSituation, "severity" | "days_until" | "communication_kind">) {
+export function pyramidLevelOf(situation: Pick<FinancialSituation, "severity" | "days_until" | "communication_kind">) {
   return bypassesCap(situation) ? "P0" as const : pyramidLevel({ kind: situation.communication_kind, severity: situation.severity, days_until: situation.days_until });
 }
 
