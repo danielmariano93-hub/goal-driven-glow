@@ -8,7 +8,7 @@
 // deno-lint-ignore-file no-explicit-any
 // Local alias to avoid resolving the Deno remote URL from tsgo/vitest.
 type SupabaseClient = any;
-import { adjustmentReviewsOf, goalHistoryOf, loadSpendingGoalContext } from "../spendingGoals/runtime.ts";
+import { adjustmentReviewsOf, closedMonthGoalResults, goalHistoryOf, loadSpendingGoalContext } from "../spendingGoals/runtime.ts";
 import { readPriorityFeed } from "../proactive/priorityFeed.ts";
 import {
   behavioralMetricAmount,
@@ -24,6 +24,7 @@ import { COMPETENCE_WINDOW_PADDING_DAYS, loadTransactionsForCompetenceWindow } f
 import { shift, today } from "../finance-core/ninoClock.ts";
 import { get_benefit_status } from "./benefitTools.ts";
 import { get_card_invoice } from "./cardInvoiceTool.ts";
+import { get_goal_month_result, list_habits } from "./goalHabitTools.ts";
 import { list_period_transactions } from "./transactionListTool.ts";
 import { computeGoalStrategy } from "./goalStrategyTool.ts";
 import { computeGoalPerformance } from "./goalPerformanceTool.ts";
@@ -1468,7 +1469,10 @@ export async function get_goals_overview(ctx: ToolContext, args: { category?: st
         ? (goal.donation_mode === "income_percent" ? scopedIncome * Number(goal.donation_percent || 0) / 100 : Number(goal.monthly_target || goal.target_amount || 0))
         : Number(goal.target_amount || 0);
       const achieved = goal.kind === "donation" ? monthContributed : contributed + invested;
+      // Dízimo por % da renda sem renda no mês ainda: o alvo não existe (não é "R$ 0 de R$ 0").
+      const targetPending = goal.kind === "donation" && goal.donation_mode === "income_percent" && scopedIncome <= 0;
       return {
+        target_pending: targetPending,
         id: goal.id, name: goal.name, type: goal.kind ?? "savings", status: goal.status,
         target: Math.round(target * 100) / 100,
         achieved: Math.round(achieved * 100) / 100,
@@ -1529,16 +1533,32 @@ export async function get_goals_overview(ctx: ToolContext, args: { category?: st
         },
       };
     }
+    // Início do mês (dias 1 a 5): o mês atual ainda não diz nada; a resposta traz também como o mês anterior fechou
+    // (mesmo cálculo do aviso de fechamento). Antes saía "0% de atingimento" no dia 1 (incidente de 02/12/2026).
+    const dayOfMonth = Number(todaySaoPaulo().slice(8, 10));
+    const previousMonth = dayOfMonth <= 5 && categoryItems.length
+      ? await loadSpendingGoalContext(ctx.sb, ctx.user_id, todaySaoPaulo())
+        .then((sg) => {
+          const [y, m] = month.split("-").map(Number);
+          const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+          const closed = closedMonthGoalResults(sg, prev);
+          return closed.total ? { month: prev, met: closed.met, total: closed.total, savings_total: closed.savings } : null;
+        })
+        .catch(() => null)
+      : null;
+    const scored = [...items.filter((item) => !item.target_pending), ...categoryItems];
     return {
       ok: true,
       result: {
-        formula_version: "goals_overview.v2",
+        formula_version: "goals_overview.v3",
         month,
+        day_of_month: dayOfMonth,
         items,
         category_goals: categoryItems,
         shared_goals: [...sharedById.values()],
-        overall_attainment_pct: [...items, ...categoryItems].length
-          ? Math.round([...items, ...categoryItems].reduce((sum, item) => sum + Number(item.attainment_pct || 0), 0) / [...items, ...categoryItems].length * 100) / 100
+        previous_month: previousMonth,
+        overall_attainment_pct: scored.length
+          ? Math.round(scored.reduce((sum, item) => sum + Number(item.attainment_pct || 0), 0) / scored.length * 100) / 100
           : 0,
       },
     };
@@ -4069,6 +4089,18 @@ export const AGENT_TOOLS: ToolSpec[] = [
       additionalProperties: false,
     },
     execute: list_period_transactions,
+  },
+  {
+    name: "get_goal_month_result",
+    description: "Fechamento das metas de gasto de UM mês já encerrado: quantas foram cumpridas e a economia frente à referência, por categoria ('qual foi a economia de novembro com as metas', 'como fechei as metas em outubro'). Mesmo cálculo do aviso de fechamento do mês. Para o mês atual use get_goals_overview.",
+    parameters: { type: "object", properties: { month: { type: "string", description: "YYYY-MM (mês já encerrado)" } }, additionalProperties: false },
+    execute: get_goal_month_result,
+  },
+  {
+    name: "list_habits",
+    description: "Hábitos cadastrados e ativos da pessoa ('quais hábitos eu tenho', 'quais são meus hábitos'), com gatilho e meta de quantidade. Nunca responda sobre hábitos sem esta leitura.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    execute: list_habits,
   },
   {
     name: "get_card_invoice",

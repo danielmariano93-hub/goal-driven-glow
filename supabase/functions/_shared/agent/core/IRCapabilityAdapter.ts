@@ -302,6 +302,16 @@ function mapQuery(q: FinancialQuery, ir: FinancialQueryIR): Mapping | null {
     return { tool: "assess_financial_health", capability: "holistic_assessment", execution: "deterministic", args: {} };
   }
 
+  // "Qual foi a economia de novembro com as metas?": mês JÁ FECHADO vai para o fechamento das metas (mesmo cálculo do
+  // aviso de fechamento). Antes o período era descartado e a resposta mostrava o mês atual (incidente de 02/12/2026).
+  if (q.metric === "goal_progress" && !q.filters.length && !q.group_by.length
+    && ["value", "sum", "explain", "breakdown"].includes(q.operation)) {
+    const closedMonth = closedMonthOf(period);
+    if (closedMonth) {
+      return { tool: "get_goal_month_result", capability: "goals_overview", execution: "deterministic", args: { month: closedMonth } };
+    }
+  }
+
   // "Como está minha meta de alimentação?": metas aceitam UM filtro de categoria,
   // que a ferramenta aplica e confirma (`category_filter.applied`).
   if (q.metric === "goal_progress" && !q.group_by.length && ["value", "sum"].includes(q.operation)) {
@@ -504,4 +514,18 @@ export function ontologyHintFor(q: FinancialQuery): string | null {
   if (q.operation === "compare" && !onlyFilters(q, ["category"])) return `${q.metric} + compare sem filtro`;
   if (q.group_by[0] === "weekday") return `${q.metric} + breakdown group category`;
   return null;
+}
+
+
+/** Mês inteiro já encerrado (1º ao último dia, antes do mês atual de São Paulo) → "AAAA-MM"; senão null. */
+export function closedMonthOf(period: { from?: string | null; to?: string | null } | null | undefined, today: string = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })): string | null {
+  const from = String(period?.from ?? "");
+  const to = String(period?.to ?? "");
+  if (!/^\d{4}-\d{2}-01$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return null;
+  const month = from.slice(0, 7);
+  if (to.slice(0, 7) !== month) return null;
+  const [y, m] = month.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  if (to !== last) return null;
+  return month < today.slice(0, 7) ? month : null;
 }

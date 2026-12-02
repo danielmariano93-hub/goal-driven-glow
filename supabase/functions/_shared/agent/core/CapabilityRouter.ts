@@ -50,6 +50,7 @@ export type CapabilityName =
   | "emotional_checkin"
   | "emotion_finance"
   | "behavior_evolution"
+  | "habits_list"
 
   | "insights"
   | "shared_goals"
@@ -91,6 +92,7 @@ const GROUPS = {
     "compare_financial_metric", "assess_financial_performance", "assess_financial_health",
     "get_net_worth", "list_investments", "get_future_installments", "get_commitments_agenda",
     "explain_cash_projection", "list_financial_sources", "get_benefit_status", "get_card_invoice", "list_period_transactions",
+    "get_goal_month_result", "list_habits",
   ],
   // Motores determinísticos que respondem "para onde meu dinheiro vai".
   leaks: [
@@ -122,6 +124,7 @@ const GROUPS = {
     "get_debt_status", "analyze_merchants", "find_savings_opportunities",
     "get_net_worth", "list_investments", "get_future_installments",
     "list_recurring_rules", "get_commitments_agenda", "explain_cash_projection", "list_financial_sources", "get_benefit_status", "get_card_invoice", "list_period_transactions",
+    "get_goal_month_result", "list_habits",
   ],
   // Núcleo de análise: cobre comparação, tendência, fechamento e explicação.
   analysisCore: [
@@ -295,6 +298,18 @@ export function isAmountFirstEntry(text: string): boolean {
  * financeiro?"). Exige o objeto (hábitos/comportamento) E um pedido de leitura
  * de estado/evolução, para não capturar pedidos de criar hábito ou registrar.
  */
+/**
+ * "Quais hábitos eu tenho?", "quais são meus hábitos?", "hábitos cadastrados": LISTA do cadastro de hábitos.
+ * Antes não havia leitura e o modelo listou 2 de 5 hábitos pelo histórico (02/12/2026). Pedido de criar fica de fora.
+ */
+export function isHabitListQuestion(normalized: string): boolean {
+  const t = normalized;
+  if (!/\bhabitos?\b/.test(t)) return false;
+  if (/\b(cria\w*|criar|cadastra(r)?\b|cadastre|registr\w+|anot\w+|quero (ter|criar|comecar)|comecar (um|o) habito|apag\w+|exclu\w+|remov\w+)\b/.test(t)) return false;
+  return /\b(quais|quantos|lista\w*|mostr\w*|ver)\b[^?]{0,30}\bhabitos?\b/.test(t)
+    || /\bhabitos?\b[^?]{0,25}\b(cadastrad\w*|que (eu )?tenho|ativos?)\b/.test(t);
+}
+
 export function isBehaviorEvolutionQuestion(normalized: string): boolean {
   const t = normalized;
   const subject = /\b(meus? habitos?|habitos? (financeiros?|com (o )?dinheiro)|meu comportamento( financeiro| com (o )?dinheiro)?|comportamento financeiro|minha relacao com (o )?dinheiro)\b/.test(t);
@@ -318,6 +333,15 @@ export function classifyCapability(
       name: "audio_status", execution: "deterministic", allowed_tools: [], required_tool: null,
       context: {}, clarification: "Sim — já estou ouvindo e transcrevendo seus áudios normalmente 🎧 Pode mandar o próximo.",
       reason: "runtime_audio_capability_status",
+    };
+  }
+
+  // Lista de hábitos: direto do cadastro (nunca do histórico da conversa).
+  if (isHabitListQuestion(t)) {
+    return {
+      name: "habits_list", execution: "deterministic",
+      allowed_tools: ["list_habits"], required_tool: "list_habits",
+      context: {}, reason: "canonical_habits_list",
     };
   }
 

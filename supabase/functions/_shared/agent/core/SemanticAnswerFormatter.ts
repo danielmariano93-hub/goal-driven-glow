@@ -11,6 +11,7 @@ import {
   formatAverageComparisonEnhanced,
   formatPeriodComparisonEnhanced,
 } from "./ComparisonPresentation.ts";
+import { formatGoalMonthResult, formatHabits } from "./HabitGoalAnswers.ts";
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -237,6 +238,8 @@ const FORMATTERS: Record<string, (result: any) => string | null> = {
   list_financial_sources: formatFinancialSources,
   get_benefit_status: formatBenefitStatus,
   get_card_invoice: formatCardInvoice,
+  get_goal_month_result: formatGoalMonthResult,
+  list_habits: formatHabits,
   list_period_transactions: formatPeriodTransactions,
   compare_periods: formatPeriodComparisonEnhanced,
 };
