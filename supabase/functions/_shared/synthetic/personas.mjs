@@ -32,7 +32,10 @@ export const PERSONAS = [
   { id: "clt_estavel", nome: "Marina (CLT estável)", desc: "salário fixo, aluguel, rotina previsível",
     income: [["Salário", "Salário", 5, 5200, 0]], fixed: [["Aluguel", "Moradia", 8, 1400, 0], ["Internet", "Serviços", 12, 110, 0], ["Netflix", "Assinaturas", 15, 55, 0]],
     variable: [["Mercado", "Mercado", 6, 420, 0.4], ["Uber", "Transporte", 5, 38, 0.6], ["iFood", "Alimentação", 6, 52, 0.5], ["Cinema", "Lazer", 1, 70, 0.3]],
-    goals: [{ name: "Reserva de emergência", target_amount: 15000 }] },
+    goals: [{ name: "Reserva de emergência", target_amount: 15000 }],
+    habits: [{ title: "Ler 10 páginas", kind: "do_daily", area: "mind" }, { title: "Treinar", kind: "do_weekly_count", area: "body", weekly_target: 3 }],
+    spending_goals: [{ category: "Mercado", limit: 900, baseline: 1300 }],
+    investments: [{ name: "Tesouro Selic", category: "Renda fixa", institution: "Tesouro Direto", invested_amount: 3000 }, { name: "CDB Banco Teste", category: "Renda fixa", institution: "Banco Teste", invested_amount: 1500 }] },
   { id: "autonomo_irregular", nome: "Rafael (autônomo)", desc: "renda que oscila de mês a mês",
     income: [["Projeto site", "Renda Extra", 9, 3200, 0.8], ["Projeto logo", "Renda Extra", 21, 1800, 0.9]], fixed: [["Aluguel", "Moradia", 5, 1100, 0]],
     variable: [["Mercado", "Mercado", 5, 380, 0.5], ["Gasolina", "Transporte", 5, 150, 0.4], ["Almoço", "Alimentação", 14, 38, 0.5]], goals: [] },
@@ -58,7 +61,10 @@ export const PERSONAS = [
     variable: [["Farmácia", "Saúde", 2, 210, 0.5], ["Mercado", "Mercado", 6, 560, 0.3], ["Presente neto", "Presentes", 20, 90, 0.8]], goals: [] },
   { id: "poupador", nome: "Diego (poupador)", desc: "gasta menos da metade do que ganha",
     income: [["Salário", "Salário", 5, 8000, 0]], fixed: [["Aluguel", "Moradia", 8, 1500, 0]],
-    variable: [["Mercado", "Mercado", 6, 600, 0.3], ["Transporte", "Transporte", 5, 120, 0.4], ["Lazer", "Lazer", 2, 200, 0.7]], goals: [{ name: "Apartamento", target_amount: 120000 }] },
+    variable: [["Mercado", "Mercado", 6, 600, 0.3], ["Transporte", "Transporte", 5, 120, 0.4], ["Lazer", "Lazer", 2, 200, 0.7]], goals: [{ name: "Apartamento", target_amount: 120000 }],
+    habits: [{ title: "Caminhar", kind: "do_weekly_count", area: "body", weekly_target: 4 }, { title: "Revisar gastos da semana", kind: "do_weekly_count", area: "money", weekly_target: 1 }],
+    spending_goals: [{ category: "Mercado", limit: 1300, baseline: 1700 }, { category: "Lazer", limit: 500, baseline: 650 }],
+    investments: [{ name: "Tesouro IPCA", category: "Renda fixa", institution: "Tesouro Direto", invested_amount: 20000 }, { name: "Fundo de ações", category: "Fundos", institution: "Banco Teste", invested_amount: 8000 }] },
   { id: "gastador_lazer", nome: "Bia (gasta com lazer)", desc: "lazer e restaurantes dominam o orçamento",
     income: [["Salário", "Salário", 5, 6000, 0]], fixed: [["Aluguel", "Moradia", 8, 1600, 0]],
     variable: [["Balada", "Lazer", 3, 260, 0.6], ["Restaurante", "Alimentação", 4, 170, 0.5], ["Bar", "Lazer", 6, 140, 0.6], ["Mercado", "Mercado", 8, 380, 0.3]], goals: [] },
@@ -103,6 +109,10 @@ export function buildSpec(persona, ref = new Date()) {
     transactions: txs,
     debts: persona.debts ?? [],
     goals: (persona.goals ?? []).map((g) => ({ ...g, kind: "savings", target_date: ymd(new Date(Date.UTC(ref.getUTCFullYear() + 1, 11, 31))) })),
+    // Hábitos, metas mensais por categoria (desde o mês retrasado, para existir mês fechado) e investimentos.
+    habits: (persona.habits ?? []).map((h) => ({ ...h, started_on: ymd(monthAt(ref, 3)) })),
+    spending_goals: (persona.spending_goals ?? []).map((g) => ({ ...g, start_date: ymd(monthAt(ref, 2)) })),
+    investments: persona.investments ?? [],
   };
 }
 
@@ -163,6 +173,18 @@ export function buildTruth(spec, ref = new Date()) {
     t["d15:exp:M1"] = expSum(`${m1}-01`, `${m1}-15`);
     t["days:mtd"] = dom;
   }
+  // Metas por categoria no mês fechado (M1): gasto real e economia frente à referência (só a parte positiva conta,
+  // igual ao fechamento do Nino).
+  if ((spec.spending_goals ?? []).length) {
+    let sav = 0;
+    for (const g of spec.spending_goals) {
+      const actual = t[`cat:M1:${g.category}`] ?? 0;
+      t[`sgact:M1:${g.category}`] = actual;
+      sav += Math.max(0, round2(g.baseline - actual));
+    }
+    t["sgsav:M1"] = round2(sav);
+    t["sgmet:M1"] = spec.spending_goals.filter((g) => (t[`cat:M1:${g.category}`] ?? 0) <= g.limit).length;
+  }
   t["debt:total"] = round2((spec.debts ?? []).reduce((s, d) => s + d.outstanding_balance, 0));
   t["debt:installments"] = round2((spec.debts ?? []).reduce((s, d) => s + d.installment_amount, 0));
   return t;
@@ -186,6 +208,8 @@ export function knownValues(spec, ref = new Date()) {
   Object.values(cat).forEach(add);
   for (const v of Object.values(buildTruth(spec, ref))) if (typeof v === "number") add(v);
   for (const g of spec.goals ?? []) { add(g.target_amount); }
+  for (const g of spec.spending_goals ?? []) { add(g.limit); add(g.baseline); }
+  for (const i of spec.investments ?? []) { add(i.invested_amount); }
   for (const d of spec.debts ?? []) { add(d.original_amount); add(d.outstanding_balance); add(d.installment_amount); }
   return [...out];
 }
