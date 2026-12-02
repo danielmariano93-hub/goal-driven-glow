@@ -32,7 +32,8 @@ export function parseAmount(text: string): number | null {
 }
 
 const VERB = /\b(aplic\w*|aport\w*|invest\w*|direcion\w*|coloc\w*|guard\w*|mand\w*|transfer\w*|separ\w*)\b/;
-const TARGET = /\b(investimentos?|aplicac\w*|cdb|fundo|previdencia|tesouro|lci|lca|reserva de investimento)\b/;
+// "investimento" com erro de digitação comum ("investmiento", "invetimento", "investimeto") também conta.
+const TARGET = /\b(inv\w{0,4}m\w{0,3}n?t\w*|aplicac\w*|cdb|fundo|previdencia|tesouro|lci|lca|reserva de investimento)\b/;
 const WITHDRAW = /\b(resgat\w*|sac\w*|tir\w*|retir\w*|vend\w*)\b/;
 
 export type InvestmentChoice = { id: string; name: string };

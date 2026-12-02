@@ -20,6 +20,11 @@ describe("aporte em investimento — incidente 02/12", () => {
     expect(detectInvestmentContribution({ text: "aplica 1.500 no CDB", investments })).toMatchObject({ amount: 1500, investment: { id: "c" } });
     expect(detectInvestmentContribution({ text: "quero aportar R$ 300,50 na previdência", investments })).toMatchObject({ amount: 300.5, investment: { id: "p" } });
   });
+  it("tolera erro de digitação em \"investimento\" (simulação de 02/12)", () => {
+    for (const t of ["quero direcionar 1.500 para investmiento", "quero direcionar 1.500 para invetimento", "quero direcionar 1.500 para investimeto"]) {
+      expect(detectInvestmentContribution({ text: t, investments }), t).toMatchObject({ amount: 1500, investment: null });
+    }
+  });
   it("resposta curta à pergunta 'em qual?' recupera o valor da pergunta", () => {
     const asked = `${ASK_WHICH_MARKER} *R$ 1.500,00*?\n\n• Fundo de Investimentos\n• CDB DI Itaú`;
     expect(detectInvestmentContribution({ text: "no fundo", previousNinoText: asked, investments })).toMatchObject({ amount: 1500, investment: { id: "f" }, source: "ask_which_reply" });
