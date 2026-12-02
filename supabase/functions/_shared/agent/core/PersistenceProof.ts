@@ -16,6 +16,7 @@ const TABLE_BY_KIND: Record<string, string> = {
   transaction_update: "transactions",
   transaction_delete: "transactions",
   transfer: "transactions",
+  investment_contribution: "transactions",
   goal: "goals",
   goal_create: "goals",
   goal_contribution: "goal_contributions",

@@ -27,6 +27,7 @@ export const FINANCE_CORE_MODULES = [
   "chargeEvents",
   "memoryKeys",
   "memoryProfile",
+  "investmentIntent",
   "communicationPyramid",
   "metricsRegistry",
   "facts",
