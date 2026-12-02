@@ -141,7 +141,7 @@ export const SCENARIOS = [
   { id: "U04", area: "metas_categoria", level: 3, applies: (c) => (c.p.spending_goals?.length ?? 0) > 0, turns: (c) => [`como fecharam minhas metas de gasto em ${monthName(c.ref, 1)}?`], expect: (c) => ({ numbers: (c.p.spending_goals ?? []).map((g) => `sgact:M1:${g.category}`).filter((k) => (c.t[k] ?? 0) > 0) }) },
   { id: "U05", area: "metas", level: 3, applies: (c) => c.p.goals?.length > 0, turns: () => ["como estão minhas metas?", "e os objetivos?"], expect: (c) => ({ kind: "contains", text: (c.p.goals ?? []).map((g) => g.name) }) },
   { id: "U06", area: "aporte", level: 3, applies: (c) => (c.p.investments?.length ?? 0) > 1, turns: () => ["quero direcionar 1.500 para investimento"], expect: (c) => ({ kind: "contains", text: (c.p.investments ?? []).map((i) => i.name) }) },
-  { id: "U07", area: "aporte", level: 3, applies: (c) => (c.p.investments?.length ?? 0) > 1, turns: (c) => ["quero direcionar 1.500 para investimento", c.p.investments?.[0]?.name ?? ""], expect: (c) => ({ kind: "contains", text: ["1.500", c.p.investments?.[0]?.name ?? "", "confirma"] }) },
+  { id: "U07", area: "aporte", level: 3, applies: (c) => (c.p.investments?.length ?? 0) > 1, turns: (c) => ["quero direcionar 1.500 para investimento", c.p.investments?.[0]?.name ?? ""], expect: (c) => ({ kind: "contains", text: ["aporte", c.p.investments?.[0]?.name ?? "", "confirma"] }) /* o valor digitado vira "esse valor" na régua (score.mjs) */ },
   // ---------- Conjunto de perguntas novas (held-out) ----------
   // REGRA: estes cenários medem o Nino em frases que NUNCA serviram para criar regra. Não se corrige o Nino para uma frase
   // daqui. Quando um deles falhar, a correção tem de cobrir a família do erro e a prova é um cenário novo (fora de "H").
