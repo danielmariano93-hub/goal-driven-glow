@@ -67,7 +67,9 @@ export function detectInvestmentContribution(args: {
 
   // Resposta curta à pergunta "em qual investimento?": o valor vem da pergunta.
   if (previous.includes(ASK_WHICH_MARKER) && investment) {
-    return { amount: parseAmount(previous), investment, source: "ask_which_reply" };
+    // O valor sai da própria pergunta (o texto anterior pode trazer outros números, como um aviso de fechamento).
+    const asked = previous.slice(previous.lastIndexOf(ASK_WHICH_MARKER) + ASK_WHICH_MARKER.length).split("\n")[0];
+    return { amount: parseAmount(asked), investment, source: "ask_which_reply" };
   }
   const amount = parseAmount(args.text);
   if (!amount) return null;

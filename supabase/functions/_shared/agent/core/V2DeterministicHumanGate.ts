@@ -28,6 +28,7 @@ export function resolveV2DeterministicHumanCapability(text: string): CapabilityD
 const V2_CANONICAL_READ_ALLOWLIST = new Set([
   "behavior_evolution:get_behavior_evolution",
   "habits_list:list_habits",
+  "goal_month_result:get_goal_month_result",
 ]);
 
 export function resolveV2DeterministicReadCapability(text: string): CapabilityDecision | null {

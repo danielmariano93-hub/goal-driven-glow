@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { closedMonthOf } from "../../supabase/functions/_shared/agent/core/IRCapabilityAdapter";
-import { classifyCapability, isHabitListQuestion } from "../../supabase/functions/_shared/agent/core/CapabilityRouter";
+import { classifyCapability, goalClosedMonthFromText, isHabitListQuestion } from "../../supabase/functions/_shared/agent/core/CapabilityRouter";
 import { interpret } from "../../supabase/functions/_shared/agent/parser";
 import { formatGoalMonthResult, formatHabits } from "../../supabase/functions/_shared/agent/core/HabitGoalAnswers";
 import { formatGoalsOverview } from "../../supabase/functions/_shared/agent/core/DeterministicAnswersImpl";
@@ -55,6 +55,31 @@ describe("incidente 02/12 — 'E objetivos?' no início do mês", () => {
     expect(src).toMatch(/const targetPending = goal\.kind === "donation" && goal\.donation_mode === "income_percent" && scopedIncome <= 0/);
     expect(src).toMatch(/const scored = \[\.\.\.items\.filter\(\(item\) => !item\.target_pending\), \.\.\.categoryItems\]/);
     expect(src).toMatch(/dayOfMonth <= 5 && categoryItems\.length/);
+  });
+});
+
+describe("simulação 02/12 — economia das metas pelo texto, sem depender do modelo", () => {
+  const today = "2026-12-02";
+  it("frases de resultado num mês fechado viram o mês do fechamento", () => {
+    expect(goalClosedMonthFromText(norm("quanto eu economizei em novembro com as metas?"), today)).toBe("2026-11");
+    expect(goalClosedMonthFromText(norm("como fecharam minhas metas de gasto em novembro?"), today)).toBe("2026-11");
+    expect(goalClosedMonthFromText(norm("bati as metas do mês passado?"), today)).toBe("2026-11");
+    expect(goalClosedMonthFromText(norm("economia de outubro com as metas"), today)).toBe("2026-10");
+    expect(goalClosedMonthFromText(norm("quanto economizei em dezembro com as metas?"), "2027-01-10")).toBe("2026-12");
+    expect(goalClosedMonthFromText(norm("bati as metas do mês passado?"), "2027-01-10")).toBe("2026-12");
+  });
+  it("mês atual, pedido de plano, criação e perguntas sem meta ficam de fora", () => {
+    for (const q of ["quanto economizei em dezembro com as metas?", "quanto preciso economizar em janeiro para a meta?", "cria uma meta de mercado para janeiro",
+      "quanto economizei em novembro?", "como estão minhas metas?", "quero bater a meta de novembro"]) {
+      expect(goalClosedMonthFromText(norm(q), today), q).toBeNull();
+    }
+  });
+  it("vai para a leitura canônica get_goal_month_result com o mês", () => {
+    const q = "quanto eu economizei no mês passado com as metas?"; // relativo: não depende do mês em que o teste roda
+    const cap = classifyCapability(q, interpret(q), null);
+    expect(cap).toMatchObject({ name: "goal_month_result", required_tool: "get_goal_month_result", execution: "deterministic" });
+    expect(cap.tool_args?.month).toMatch(/^\d{4}-\d{2}$/);
+    expect(resolveV2DeterministicReadCapability(q)?.required_tool).toBe("get_goal_month_result");
   });
 });
 

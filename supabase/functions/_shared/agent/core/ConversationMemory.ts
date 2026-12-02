@@ -24,6 +24,8 @@ export type ConversationMemory = {
   pending_slots: string[];
   awaiting: ConversationExpectation | null;
   pending_conversation_action: PendingConversationAction | null;
+  /** "Em qual investimento?" já perguntado: o valor fica aqui para a resposta curta (independe do canal guardar a mensagem). */
+  investment_ask?: { amount: number; asked_at: string } | null;
   last_tool_context: { tool: string; period?: { from: string; to: string } | null } | null;
   last_analysis: {
     scope: unknown;
