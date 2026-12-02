@@ -31,7 +31,7 @@ export function parseAmount(text: string): number | null {
   return Number.isFinite(value) && value >= 1 ? Math.round(value * 100) / 100 : null;
 }
 
-const VERB = /\b(aplic\w*|aport\w*|invest\w*|direcion\w*|coloc\w*|guard\w*|mand\w*|transfer\w*|separ\w*)\b/;
+const VERB = /\b(aplic\w*|aport\w*|invest\w*|direc?\w*on\w*|direcin\w*|coloc\w*|guard\w*|mand\w*|transfer\w*|separ\w*)\b/;
 // "investimento" com erro de digitação comum ("investmiento", "invetimento", "investimeto") também conta.
 const TARGET = /\b(inv\w{0,4}m\w{0,3}n?t\w*|aplicac\w*|cdb|fundo|previdencia|tesouro|lci|lca|reserva de investimento)\b/;
 const WITHDRAW = /\b(resgat\w*|sac\w*|tir\w*|retir\w*|vend\w*)\b/;
@@ -63,7 +63,8 @@ export function detectInvestmentContribution(args: {
   investments: InvestmentChoice[];
 }): InvestmentIntent | null {
   if (!args.investments.length) return null;
-  const t = norm(args.text);
+  // Letras repetidas por digitação ("invvestimento", "investiimento") não podem esconder a intenção.
+  const t = norm(args.text).replace(/([a-z])\1+/g, "$1");
   if (WITHDRAW.test(t)) return null;
   const previous = String(args.previousNinoText ?? "");
   const investment = matchInvestment(args.text, args.investments);
