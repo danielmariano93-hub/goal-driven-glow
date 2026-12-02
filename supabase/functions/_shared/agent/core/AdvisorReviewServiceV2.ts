@@ -129,6 +129,16 @@ function localDate(now = new Date()): string {
   }).format(now);
 }
 
+/**
+ * Período JÁ FECHADO anterior ao atual (mês passado / semana passada). A mensagem de "fechamento" só pode falar dele:
+ * antes saía, na primeira hora com movimento do mês novo, um "fechamento mensal" de um mês com um lançamento só
+ * ("não houve receita e gastou R$ 12,99", 02/12/2026).
+ */
+export function closedReviewWindow(kind: "weekly" | "monthly", now = new Date()): Window {
+  const current = reviewWindow(kind, now);
+  return reviewWindow(kind, new Date(`${current.previousEnd}T12:00:00Z`));
+}
+
 export function reviewWindow(kind: "weekly" | "monthly", now = new Date()): Window {
   const today = new Date(`${localDate(now)}T12:00:00Z`);
   if (kind === "monthly") {
@@ -541,7 +551,9 @@ export async function generateAdvisorReviews(
 
   const weeklyWindow = reviewWindow("weekly");
   const monthlyWindow = reviewWindow("monthly");
-  const earliest = [weeklyWindow.previousStart, monthlyWindow.previousStart].sort()[0];
+  const closedWeekly = closedReviewWindow("weekly");
+  const closedMonthly = closedReviewWindow("monthly");
+  const earliest = [closedWeekly.previousStart, closedMonthly.previousStart].sort()[0];
   const latest = [weeklyWindow.end, monthlyWindow.end].sort().at(-1)!;
 
   const [{ data: txData, error: txError }, { data: categoryData, error: categoryError }, selectedGoal] = await Promise.all([
@@ -568,13 +580,19 @@ export async function generateAdvisorReviews(
   const transactions = (txData as TxRow[] | null) ?? [];
   const weeklyFacts = computeFacts("weekly", weeklyWindow, transactions, categoryNames);
   const monthlyFacts = computeFacts("monthly", monthlyWindow, transactions, categoryNames);
+  const closedWeeklyFacts = computeFacts("weekly", closedWeekly, transactions, categoryNames);
+  const closedMonthlyFacts = computeFacts("monthly", closedMonthly, transactions, categoryNames);
+  // Período atual: revisão em andamento para a tela (nunca vira mensagem). Período fechado: números finais e é o único
+  // que pode virar a mensagem de "fechamento"/"revisão" (uma vez por período, pela chave de repetição).
   const reviews = [
-    buildReview(weeklyFacts, selectedGoal, Number(profile.net_worth ?? 0)),
-    buildReview(monthlyFacts, selectedGoal, Number(profile.net_worth ?? 0)),
+    { review: buildReview(weeklyFacts, selectedGoal, Number(profile.net_worth ?? 0)), facts: weeklyFacts, notify: false },
+    { review: buildReview(monthlyFacts, selectedGoal, Number(profile.net_worth ?? 0)), facts: monthlyFacts, notify: false },
+    { review: buildReview(closedWeeklyFacts, selectedGoal, Number(profile.net_worth ?? 0)), facts: closedWeeklyFacts, notify: true },
+    { review: buildReview(closedMonthlyFacts, selectedGoal, Number(profile.net_worth ?? 0)), facts: closedMonthlyFacts, notify: true },
   ];
 
   const counts = { weekly: 0, monthly: 0 };
-  for (const review of reviews) {
+  for (const { review, facts, notify } of reviews) {
     const { data: existingReview, error: existingError } = await sb.from("advisor_reviews")
       .select("actions,status")
       .eq("user_id", userId)
@@ -609,10 +627,9 @@ export async function generateAdvisorReviews(
     }, { onConflict: "user_id,period_kind,period_start" });
     if (error) throw new Error(`advisor_upsert:${error.message}`);
 
-    counts[review.period_kind]++;
-    // Período sem nenhum lançamento (ex.: o mês ou a semana que acabou de começar) não tem o que dizer: a revisão fica salva,
-    // mas não vira mensagem. Antes saía um texto genérico, sem número, sobre um período vazio.
-    const hasMovement = (review.period_kind === "weekly" ? weeklyFacts : monthlyFacts).transactionCount > 0;
+    if (!notify) counts[review.period_kind]++;
+    // Só o período fechado vira mensagem, e só se teve movimento: período vazio não tem o que dizer.
+    const hasMovement = notify && facts.transactionCount > 0;
     if (hasMovement) await sb.from("pending_proactive_suggestions").upsert({
       user_id: userId,
       kind: `advisor_review_${review.period_kind}`,

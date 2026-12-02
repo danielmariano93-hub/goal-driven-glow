@@ -92,6 +92,8 @@ const FORECAST_PATTERNS = [
 ];
 const RISK_PATTERNS = [/\brisco de\b/i, /\bvocê pode ficar sem\b/i, /\bperigo\b/i];
 const MORAL_PATTERNS = [
+  // Rótulo de tamanho sem comparação na evidência ("Isso mostra consumo alto" sobre R$ 12,99, 02/12/2026).
+  /\b(consumo|gastos?|despesas?)\s+(muito\s+)?(alt[oa]s?|elevad[oa]s?|exagerad[oa]s?|excessiv[oa]s?)\b/i,
   /\bvocê (gastou|torrou) demais\b/i,
   /\bisso (é|foi) irresponsáve/i,
   /\bfalta de (disciplina|controle)\b/i,
