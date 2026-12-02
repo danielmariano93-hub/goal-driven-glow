@@ -77,3 +77,42 @@ export async function list_habits(ctx: ToolContext): Promise<ToolResult> {
     return { ok: false, error: `list_habits_failed:${String((error as Error)?.message ?? error).slice(0, 160)}` };
   }
 }
+
+
+/** Investimentos da pessoa, para reconhecer o destino do aporte pelo nome. */
+export async function loadInvestmentChoices(sb: any, userId: string): Promise<Array<{ id: string; name: string }>> {
+  const { data } = await sb.from("investments").select("id,name").eq("user_id", userId).order("name").limit(30);
+  return ((data as any[]) ?? []).map((r) => ({ id: String(r.id), name: String(r.name ?? "") })).filter((r) => r.name);
+}
+
+/**
+ * Rascunho de aporte em investimento (investment_contribution.v1). Sempre vira confirmação: mover dinheiro nunca é
+ * automático. Conta: a única que a pessoa tem; com mais de uma, pede qual.
+ */
+export async function create_investment_contribution_draft(
+  ctx: ToolContext,
+  args: { amount: number; investment_id: string; investment_name: string; occurred_at?: string | null; evidence_ref?: Record<string, unknown> | null },
+): Promise<ToolResult> {
+  const amount = Number(args?.amount);
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "invalid_amount" };
+  const { data: accounts } = await ctx.sb.from("accounts").select("id,name").eq("user_id", ctx.user_id).limit(10);
+  const list = ((accounts as any[]) ?? []);
+  if (list.length !== 1) return { ok: false, error: "account_required", result: { accounts: list.map((a) => a.name) } };
+  const account = list[0];
+  const occurred_at = /^\d{4}-\d{2}-\d{2}$/.test(String(args.occurred_at ?? "")) ? String(args.occurred_at) : localToday();
+  const value = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(amount);
+  const summary = `Aporte de ${value} em “${args.investment_name}”, saindo de ${account.name}, em ${occurred_at.split("-").reverse().join("/")}.`;
+  const { data, error } = await ctx.sb.rpc("agent_upsert_draft", {
+    p_user_id: ctx.user_id,
+    p_conversation_id: ctx.conversation_id,
+    p_kind: "investment_contribution",
+    p_payload: {
+      amount, investment_id: args.investment_id, investment_name: args.investment_name, account_id: account.id,
+      occurred_at, ...(args.evidence_ref ? { evidence_ref: args.evidence_ref } : {}),
+    },
+    p_summary: summary,
+    p_ttl_minutes: 30,
+  });
+  if (error || !data) return { ok: false, error: `draft_failed:${error?.message ?? "empty"}` };
+  return { ok: true, result: { draft_id: String(data), summary, amount, investment_name: args.investment_name, account: account.name, occurred_at } };
+}

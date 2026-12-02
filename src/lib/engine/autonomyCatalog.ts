@@ -41,6 +41,7 @@ export const AUTONOMY_CATALOG: Record<string, CatalogEntry> = {
   "goal.delete": { default_level: "A1", max_level: "A1", money_movement: false, undo: "restore_snapshot" },
   "goal.contribute": { default_level: "A1", max_level: "A1", money_movement: true, undo: null },
   "transfer.create": { default_level: "A1", max_level: "A1", money_movement: true, undo: null },
+  "investment.contribute": { default_level: "A1", max_level: "A1", money_movement: true, undo: null },
   "debt.create": { default_level: "A1", max_level: "A1", money_movement: false, undo: "delete_created" },
   "debt.pay": { default_level: "A1", max_level: "A1", money_movement: true, undo: null },
   "card_bill.pay": { default_level: "A1", max_level: "A1", money_movement: true, undo: null },

@@ -38,6 +38,7 @@ const KIND_MAP: Record<string, string> = {
   recurring_delete: "recurring.delete",
   spending_goal_plan: "spending_goal.plan",
   reminder: "reminder.create",
+  investment_contribution: "investment.contribute",
 };
 
 export function actionKindFromConfirmation(kind: string): string {

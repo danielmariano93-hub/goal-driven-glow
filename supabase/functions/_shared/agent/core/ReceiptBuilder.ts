@@ -36,6 +36,7 @@ export function buildReceipt(kind: ReceiptKind, result: any): string {
   }
   if (kind === "transaction_update") return "Lançamento corrigido, com histórico preservado. ✅";
   if (kind === "transaction_delete") return "Lançamento cancelado, com auditoria preservada. ✅";
+  if (kind === "investment_contribution") return `Aporte registrado: ${NUM_BR.format(Number(result?.amount ?? 0))} em ${result?.investment_name ?? "investimento"}. ✅`;
   if (kind === "investment") return `Investimento registrado: ${result?.name ?? ""}. ✅`;
   if (kind === "investment_movement") {
     const kindMov = String(result?.movement_kind ?? result?.kind ?? "");

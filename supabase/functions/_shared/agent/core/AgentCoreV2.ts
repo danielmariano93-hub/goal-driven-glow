@@ -88,6 +88,8 @@ import { comparablePrevious } from "../../analytics/periodResolver.ts";
 import type { MemoryFact } from "./MemoryStore.ts";
 import { writeDurableMemory } from "./MemoryWriter.ts";
 import { buildRelationshipContext } from "../../finance-core/memoryProfile.ts";
+import { ASK_WHICH_MARKER, detectInvestmentContribution } from "../../finance-core/investmentIntent.ts";
+import { create_investment_contribution_draft, loadInvestmentChoices } from "../goalHabitTools.ts";
 import { canonicalLifeKey } from "../../finance-core/memoryKeys.ts";
 import {
   composeConversationalReply, type ComposeKind, type ComposeResult,
@@ -625,6 +627,53 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
 
   // Último aviso do Nino, se foi a última coisa que ele disse: é o assunto de um seguimento curto.
   const recentProactive = await loadRecentProactive(sb, input.user_id).catch(() => null);
+
+  // investment_contribution.v1 — "quero direcionar 1.500 para investimento" (inclusive em resposta ao aviso de
+  // fechamento do mês) vira um aporte com confirmação. Antes não havia caminho e o Nino perguntava "gasto ou
+  // recebimento?" (incidente de 02/12/2026). Nunca por cima de outra pendência; mover dinheiro sempre pede "sim".
+  if (!pending && await isEnabled("investment_contribution_v1", input.user_id).catch(() => false)) {
+    const investments = await loadInvestmentChoices(sb, input.user_id).catch(() => []);
+    const lastNino = [...history].reverse().find((turn) => turn.role === "assistant")?.content ?? "";
+    const intent = detectInvestmentContribution({
+      text: input.text,
+      previousNinoText: [recentProactive?.body ?? "", lastNino].join("\n"),
+      investments,
+    });
+    if (intent?.amount) {
+      const value = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(intent.amount);
+      let reply: string;
+      let toolCalls: Array<{ tool_name: string; args?: any; result?: any; ok: boolean; error?: string | null }> = [];
+      if (!intent.investment) {
+        reply = [`${ASK_WHICH_MARKER} *${value}*?`, "", ...investments.slice(0, 8).map((inv) => `• ${inv.name}`), "", "Responda com o nome do investimento."].join("\n");
+      } else {
+        const draft = await create_investment_contribution_draft(
+          { sb, user_id: input.user_id, conversation_id: input.conversation_id, user_text: input.text },
+          { amount: intent.amount, investment_id: intent.investment.id, investment_name: intent.investment.name },
+        );
+        toolCalls = [{ tool_name: "create_investment_contribution_draft", args: { amount: intent.amount, investment: intent.investment.name }, result: draft.ok ? draft.result : null, ok: draft.ok, error: draft.ok ? null : draft.error }];
+        reply = draft.ok
+          ? `💸 Vou registrar um aporte de *${value}* em *${intent.investment.name}*, saindo de *${draft.result.account}*, em ${String(draft.result.occurred_at).split("-").reverse().join("/")}.\n\nConfirma? Responda *sim* ou *não*.`
+          : draft.error === "account_required"
+          ? "Você tem mais de uma conta: de qual delas sai o aporte?"
+          : "Não consegui preparar o aporte agora. Pode tentar de novo em instantes?";
+      }
+      const investmentContract = normalizeConversationTurnContract({
+        version: "conversation_turn_contract.v2", act: "new_request", mode: "converse",
+        domain: "conversation", canonical_request: null, inherit_focus: false,
+        focus: { category: null, merchant: null, goal: null, period_expression: null, period_expressions: [] },
+        action: null, direct_reply: "Aporte em investimento com confirmação.", clarification_question: null,
+        resolution: { intent: "resolved", reference: "not_applicable", time: "not_applicable", entity: "not_applicable", action: "not_applicable" },
+        reference: null, advisory_kind: null,
+      })!;
+      return await finishV2({
+        sb, input, contract: investmentContract, reply,
+        reply_kind: intent.investment ? "draft" : "question",
+        path: "deterministic_tool", started_at: started, tokens_in: 0, tokens_out: 0, session_id,
+        tools: toolCalls.map((call) => call.tool_name), tool_calls: toolCalls,
+        draft_id: (toolCalls[0]?.result as any)?.draft_id,
+      });
+    }
+  }
 
   const v3FirstEnabled = v3AuthorityEnabled
     && await isEnabled("v3_first_authority_v1", input.user_id).catch(() => false);
