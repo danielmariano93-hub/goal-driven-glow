@@ -8,8 +8,8 @@
 // fechamentos semanal e mensal com a economia medida.
 import type { FinancialSituation, MultiFinanceProactiveContext, SituationSeverity } from "./contracts.ts";
 import { brlPt } from "./presentation.ts";
-import { summarizeClosedCycle, weekendAllowance } from "../finance-core/spendingGoals.ts";
-import { goalHistoryOf, type GoalReading, type SpendingGoalContext } from "../spendingGoals/runtime.ts";
+import { weekendAllowance } from "../finance-core/spendingGoals.ts";
+import { closedMonthGoalResults, goalHistoryOf, type GoalReading, type SpendingGoalContext } from "../spendingGoals/runtime.ts";
 
 export const SPENDING_GOALS_COMM_VERSION = "nino_spending_goals_comm.v1";
 
@@ -253,26 +253,13 @@ function monthlySituation(ctx: MultiFinanceProactiveContext, sg: SpendingGoalCon
   const day = Number(ctx.as_of.slice(8, 10));
   if (day > 3) return null;
   const month = shiftMonth(ctx.as_of.slice(0, 7), -1);
-  const names = new Map(sg.categories.map((c) => [c.id, c.name]));
-  const summaries = sg.goals
-    .filter((g) => {
-      if (g.status !== "active") return false;
-      const recurring = (g.period_type ?? "monthly_recurring") === "monthly_recurring";
-      if (recurring) return g.start_date.slice(0, 7) <= month;
-      // Meta de um mês só ("este mês" / "próximo mês"): também fecha, quando o período dela foi o mês que acabou.
-      return g.start_date.slice(0, 7) === month && String(g.end_date ?? "").slice(0, 7) === month;
-    })
-    .map((g) => summarizeClosedCycle({
-      goal: { id: g.id, category_id: g.category_id, limit: Number(g.computed_limit || 0), baseline: g.baseline_value ?? null, name: names.get(g.category_id) ?? "Categoria" },
-      month,
-      targets: sg.targets.filter((t) => t.goal_id === g.id),
-      entries: sg.entries,
-    }));
+  const closed = closedMonthGoalResults(sg, month);
+  const summaries = closed.summaries;
   if (!summaries.length) return null;
-  const savings = summaries.reduce((acc, s) => acc + Math.max(0, s.savings ?? 0), 0);
-  const met = summaries.filter((s) => s.met).length;
+  const savings = closed.savings;
+  const met = closed.met;
   const tail = savings > 0
-    ? ` No total, a economia apurada frente à sua referência foi de ${brl(savings)}. Quer direcionar esse valor para uma reserva, um investimento ou para reduzir uma dívida?`
+    ? `\n\nNo total, a economia frente à sua referência foi de *${brl(savings)}*.\n\nQuer direcionar esse valor para uma reserva, um investimento ou para reduzir uma dívida?`
     : "";
   // goal_history.v1 — além do mês, a tendência: reduziu ou aumentou desde o início?
   const trend = (() => {
@@ -289,7 +276,8 @@ function monthlySituation(ctx: MultiFinanceProactiveContext, sg: SpendingGoalCon
     type: "spending_goal_monthly",
     communication_kind: "spending_goal_monthly",
     title: `Fechamento de ${monthName(month)}: ${met} de ${summaries.length} meta${summaries.length > 1 ? "s" : ""} cumprida${met === 1 ? "" : "s"}`,
-    body: `${summaries.map((s) => s.text).join("\n")}${trend.length ? `\n${trend.join("\n")}` : ""}${tail}`,
+    // Uma linha por meta, com respiro: no WhatsApp o bloco único virava parede de texto (02/12/2026).
+    body: `${summaries.map((s) => `• ${s.text}`).join("\n\n")}${trend.length ? `\n\n${trend.map((t) => `• ${t}`).join("\n")}` : ""}${tail}`,
     anchor: month,
     severity: "info",
     impact: savings,

@@ -100,6 +100,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   { key: "cards.future_installments", label: "Parcelas futuras", domain: "cards", tool: "get_future_installments", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "mostrar as parcelas que ainda vão cair" },
 
   { key: "ledger.period_list", label: "Lançamentos do período", domain: "ledger", tool: "list_period_transactions", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "listar os lançamentos de um período, um a um" },
+  { key: "goals.month_result", label: "Fechamento das metas do mês", domain: "goals", tool: "get_goal_month_result", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "mostrar como você fechou as metas de um mês e quanto economizou" },
+  { key: "habits.list", label: "Hábitos", domain: "goals", tool: "list_habits", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "listar os hábitos que você cadastrou" },
   { key: "cards.invoice", label: "Fatura do cartão", domain: "cards", tool: "get_card_invoice", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "mostrar o valor da fatura de um mês" },
 
   // --- Ticket Alimentação (benefício separado) ---

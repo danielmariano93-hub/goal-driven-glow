@@ -2,6 +2,7 @@
 // to calculate, rename fields or infer missing values.
 // deno-lint-ignore-file no-explicit-any
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { formatHabits } from "./HabitGoalAnswers.ts";
 import { formatMapaForChat } from "../../mapa/agentTool.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { LLMTurn } from "../llm.ts";
@@ -77,8 +78,22 @@ export function formatGoalsOverview(result: any): string {
   if (!personal.length && !categories.length && !shared.length) {
     return "Você ainda não tem metas cadastradas. Posso te ajudar a criar uma meta financeira, de categoria, doação ou conjunta.";
   }
-  const lines = [`Visão geral das suas metas: ${PCT.format(Number(result.overall_attainment_pct ?? 0))}% de atingimento geral.`];
+  const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+  const monthName = (ym: unknown) => MONTHS[Number(String(ym ?? "").slice(5, 7)) - 1] ?? "";
+  const lines: string[] = [];
+  const prev = result.previous_month;
+  if (prev && Number(prev.total) > 0) {
+    // Início do mês: o fechamento do mês anterior é o que de fato tem resultado.
+    const cur = monthName(result.month);
+    lines.push(`🎯 ${cur ? `${cur[0].toUpperCase()}${cur.slice(1)} acabou de começar.` : ""} Em ${monthName(prev.month)}, você cumpriu *${prev.met} de ${prev.total}* metas${Number(prev.savings_total) > 0 ? ` e economizou *${money(prev.savings_total)}* frente à sua referência` : ""}.`, "", "Neste mês, até agora:");
+  } else {
+    lines.push(`Visão geral das suas metas: ${PCT.format(Number(result.overall_attainment_pct ?? 0))}% de atingimento geral.`);
+  }
   for (const item of personal.slice(0, 8)) {
+    if (item.target_pending) {
+      lines.push(`• ${item.name}: o valor do mês aparece quando a renda ${monthName(result.month) ? `de ${monthName(result.month)} ` : ""}entrar.`);
+      continue;
+    }
     lines.push(`• ${item.name}: ${money(item.achieved)} de ${money(item.target)} (${PCT.format(Number(item.attainment_pct ?? 0))}%). Falta ${money(item.remaining)}.`);
   }
   for (const item of categories.slice(0, 8)) {
@@ -707,6 +722,7 @@ export async function executeDeterministicCapability(
 
   else if (capability.name === "emotion_finance") reply = formatEmotionFinance(execution.result);
   else if (capability.name === "behavior_evolution") reply = formatBehaviorEvolution(execution.result);
+  else if (capability.name === "habits_list") reply = formatHabits(execution.result) ?? "";
   else if (capability.required_tool === "get_daily_insights") reply = formatDailyPriorities(execution.result);
   else {
     // Deterministic-first v2: tenta o renderizador genérico do envelope antes

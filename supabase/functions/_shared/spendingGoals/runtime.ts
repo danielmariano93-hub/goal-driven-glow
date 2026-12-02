@@ -17,6 +17,8 @@ import {
   type MerchantTargetRow,
   type SpendingEntry,
   type SpendingHistoryAdvice,
+  summarizeClosedCycle,
+  type ClosedCycleSummary,
 } from "../finance-core/spendingGoals.ts";
 import { LEDGER_COLUMNS } from "../finance-core/ledgerColumns.ts";
 
@@ -313,4 +315,44 @@ export async function expenseGoalNote(
   if (reading.current_overage > 0) parts.push(`O limite já passou em ${brlNote(reading.current_overage)}.`);
   else if (reading.projected_overage > 0) parts.push(`No ritmo atual, a categoria fecha em ${brlNote(reading.projected)}, acima do limite.`);
   return parts.join(" ");
+}
+
+
+export type ClosedMonthGoalResults = {
+  month: string;
+  summaries: Array<ClosedCycleSummary & { name: string }>;
+  met: number;
+  total: number;
+  /** Economia frente à referência (só valores positivos), a mesma do aviso de fechamento do mês. */
+  savings: number;
+};
+
+/**
+ * Fechamento das metas de gasto de UM mês já encerrado. Fonte única para o aviso de fechamento (proativo) e para a
+ * conversa ("qual foi a economia de novembro com as metas?"): os dois mostram exatamente os mesmos números.
+ */
+export function closedMonthGoalResults(sg: SpendingGoalContext, month: string): ClosedMonthGoalResults {
+  const names = new Map(sg.categories.map((c) => [c.id, c.name]));
+  const summaries = sg.goals
+    .filter((g) => {
+      if (g.status !== "active") return false;
+      const recurring = (g.period_type ?? "monthly_recurring") === "monthly_recurring";
+      if (recurring) return g.start_date.slice(0, 7) <= month;
+      // Meta de um mês só ("este mês" / "próximo mês"): também fecha, quando o período dela foi o mês pedido.
+      return g.start_date.slice(0, 7) === month && String(g.end_date ?? "").slice(0, 7) === month;
+    })
+    .map((g) => {
+      const name = names.get(g.category_id) ?? "Categoria";
+      return {
+        ...summarizeClosedCycle({
+          goal: { id: g.id, category_id: g.category_id, limit: Number(g.computed_limit || 0), baseline: g.baseline_value ?? null, name },
+          month,
+          targets: sg.targets.filter((t) => t.goal_id === g.id),
+          entries: sg.entries,
+        }),
+        name,
+      };
+    });
+  const savings = Math.round(summaries.reduce((acc, s) => acc + Math.max(0, s.savings ?? 0), 0) * 100) / 100;
+  return { month, summaries, met: summaries.filter((s) => s.met).length, total: summaries.length, savings };
 }
