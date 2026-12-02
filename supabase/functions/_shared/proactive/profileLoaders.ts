@@ -2,6 +2,7 @@
 // Leituras do perfil do usuário para o motor proativo: qualidade do dado e
 // modelo do usuário. Só LEEM; todo cálculo fica nas funções puras de
 // `dataQuality.ts` e `userModel.ts`.
+import { dedupeNotes } from "../finance-core/memoryKeys.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { computeMonthlyTotals, isLaterInstallment, type TransactionRow } from "../finance-core/facts.ts";
 import { assessDataQuality, type DataQuality } from "./dataQuality.ts";
@@ -53,8 +54,8 @@ export async function loadUserModel(sb: SupabaseClient, userId: string, today: s
     sb.from("goals").select("id,name,target_amount,target_date,monthly_target,kind,status")
       .eq("user_id", userId).eq("status", "active").limit(20),
     sb.from("goal_contributions").select("goal_id,amount").eq("user_id", userId).limit(1000),
-    sb.from("agent_memory").select("key,value").eq("user_id", userId).eq("kind", "context")
-      .like("key", "life:%").limit(20),
+    sb.from("agent_memory").select("key,value,expires_at").eq("user_id", userId).eq("kind", "context")
+      .like("key", "life:%").order("updated_at", { ascending: false }).limit(40),
   ]);
   const saved = new Map<string, number>();
   for (const row of (((contribRes as any)?.data ?? []) as any[])) {
@@ -70,12 +71,15 @@ export async function loadUserModel(sb: SupabaseClient, userId: string, today: s
       target_date: g.target_date ? String(g.target_date) : null,
       monthly_target: g.monthly_target == null ? null : Number(g.monthly_target),
     }));
-  const lifeNotes = (((memoryRes as any)?.data ?? []) as any[])
+  const nowMs = Date.now();
+  const lifeNotes = dedupeNotes((((memoryRes as any)?.data ?? []) as any[])
+    // Nota fundida (consolidação de duplicatas) expira; nunca entra no modelo da pessoa.
+    .filter((row) => !row.expires_at || Date.parse(String(row.expires_at)) > nowMs)
     .map((row) => {
       const value = row.value as any;
       return typeof value === "string" ? value : String(value?.note ?? "");
     })
-    .filter(Boolean);
+    .filter(Boolean));
   return buildUserModel({ today, goals, lifeNotes });
 }
 

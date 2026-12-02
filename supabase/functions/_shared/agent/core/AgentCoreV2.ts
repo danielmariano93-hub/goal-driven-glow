@@ -86,6 +86,7 @@ import { resolveGroundedComparisonFollowup } from "./GroundedComparisonFollowup.
 import { applyImplicitPeriodToClarification, resolveImplicitPeriod } from "./ImplicitPeriodPolicy.ts";
 import { comparablePrevious } from "../../analytics/periodResolver.ts";
 import { remember } from "./MemoryStore.ts";
+import { canonicalLifeKey } from "../../finance-core/memoryKeys.ts";
 import {
   composeConversationalReply, type ComposeKind, type ComposeResult,
 } from "../v3/ConversationalComposerV3.ts";
@@ -884,10 +885,13 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
   let rememberedNotes = 0;
   if (memoryEnabled && composition?.notes?.length) {
     for (const note of composition.notes) {
+      // memory_keys.v1: a chave nasce do texto da nota (o modelo inventava uma chave por turno e duplicava a nota).
+      const key = canonicalLifeKey(String(note.kind ?? ""), String(note.note ?? ""));
+      if (!key) continue;
       const saved = await remember(sb, {
         user_id: input.user_id,
         kind: "context",
-        key: `life:${note.key}`,
+        key,
         value: {
           note: note.note,
           topic: note.kind,
