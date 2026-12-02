@@ -51,6 +51,7 @@ export type CapabilityName =
   | "emotion_finance"
   | "behavior_evolution"
   | "habits_list"
+  | "goal_month_result"
 
   | "insights"
   | "shared_goals"
@@ -310,6 +311,31 @@ export function isHabitListQuestion(normalized: string): boolean {
     || /\bhabitos?\b[^?]{0,25}\b(cadastrad\w*|que (eu )?tenho|ativos?)\b/.test(t);
 }
 
+const MONTHS_PT = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+/**
+ * "Quanto economizei em novembro com as metas?", "como fecharam minhas metas de gasto no mês passado?": resultado das
+ * metas num mês JÁ FECHADO → "AAAA-MM"; senão null. Antes a frase ia para gasto do mês ou "entrou − saiu" e o número
+ * de economia das metas nunca aparecia (simulação de 02/12/2026, 1 acerto em 4). Mês atual/criação/plano ficam de fora.
+ */
+export function goalClosedMonthFromText(
+  normalized: string,
+  today: string = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }),
+): string | null {
+  const t = normalized;
+  if (!/\bmetas?\b/.test(t)) return null;
+  if (/\b(cria\w*|criar|cadastr\w+|defin\w+|quero (ter|criar|uma)|nova meta|como (faco|chego|consigo)|plano|estrategia|apag\w+|exclu\w+|remov\w+|ajust\w+|preciso|devo|tenho que|vou|quero|posso|da pra|consigo)\b/.test(t)) return null;
+  if (!/\b(economi\w+|fech\w+|bati|batemos|cumpri\w*|resultado|como (foram|ficaram|foi|ficou|terminaram|terminou)|sobrou|atingi\w*|consegui\w*|estourei|passei)\b/.test(t)) return null;
+  const [y, m] = today.slice(0, 7).split("-").map(Number);
+  const iso = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, "0")}`;
+  if (/\b(mes passado|mes anterior|ultimo mes)\b/.test(t)) return m === 1 ? iso(y - 1, 12) : iso(y, m - 1);
+  const idx = MONTHS_PT.findIndex((name) => new RegExp(`\\b${name}\\b`).test(t));
+  if (idx < 0) return null;
+  const month = idx + 1;
+  if (month === m) return null; // mês corrente ainda não fechou
+  return month < m ? iso(y, month) : iso(y - 1, month);
+}
+
 export function isBehaviorEvolutionQuestion(normalized: string): boolean {
   const t = normalized;
   const subject = /\b(meus? habitos?|habitos? (financeiros?|com (o )?dinheiro)|meu comportamento( financeiro| com (o )?dinheiro)?|comportamento financeiro|minha relacao com (o )?dinheiro)\b/.test(t);
@@ -382,6 +408,16 @@ export function classifyCapability(
     return {
       name: "split_expense", execution: "llm_scoped", allowed_tools: GROUPS.split,
       required_tool: null, context: { accounts: true, cards: true }, reason: "guided_split_expense",
+    };
+  }
+
+  // Resultado das metas num mês fechado: direto do fechamento (economia, cumpridas, por categoria).
+  const goalMonth = goalClosedMonthFromText(t);
+  if (goalMonth) {
+    return {
+      name: "goal_month_result", execution: "deterministic",
+      allowed_tools: ["get_goal_month_result"], required_tool: "get_goal_month_result",
+      context: {}, tool_args: { month: goalMonth }, reason: "canonical_goal_month_result",
     };
   }
 

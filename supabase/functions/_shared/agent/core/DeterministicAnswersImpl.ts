@@ -2,7 +2,7 @@
 // to calculate, rename fields or infer missing values.
 // deno-lint-ignore-file no-explicit-any
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { formatHabits } from "./HabitGoalAnswers.ts";
+import { formatGoalMonthResult, formatHabits } from "./HabitGoalAnswers.ts";
 import { formatMapaForChat } from "../../mapa/agentTool.ts";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { LLMTurn } from "../llm.ts";
@@ -723,6 +723,7 @@ export async function executeDeterministicCapability(
   else if (capability.name === "emotion_finance") reply = formatEmotionFinance(execution.result);
   else if (capability.name === "behavior_evolution") reply = formatBehaviorEvolution(execution.result);
   else if (capability.name === "habits_list") reply = formatHabits(execution.result) ?? "";
+  else if (capability.name === "goal_month_result") reply = formatGoalMonthResult(execution.result) ?? "";
   else if (capability.required_tool === "get_daily_insights") reply = formatDailyPriorities(execution.result);
   else {
     // Deterministic-first v2: tenta o renderizador genérico do envelope antes
