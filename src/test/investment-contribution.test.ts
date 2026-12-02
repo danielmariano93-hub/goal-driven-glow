@@ -21,7 +21,7 @@ describe("aporte em investimento — incidente 02/12", () => {
     expect(detectInvestmentContribution({ text: "quero aportar R$ 300,50 na previdência", investments })).toMatchObject({ amount: 300.5, investment: { id: "p" } });
   });
   it("tolera erro de digitação em \"investimento\" (simulação de 02/12)", () => {
-    for (const t of ["quero direcionar 1.500 para investmiento", "quero direcionar 1.500 para invetimento", "quero direcionar 1.500 para investimeto"]) {
+    for (const t of ["quero direcionar 1.500 para investmiento", "quero direcionar 1.500 para invetimento", "quero direcionar 1.500 para investimeto", "quero direcinar 1.500 para invvestimento", "quero direcionar 1.500 para investiimento", "quero diercionar 1.500 para investimento"]) {
       expect(detectInvestmentContribution({ text: t, investments }), t).toMatchObject({ amount: 1500, investment: null });
     }
   });
