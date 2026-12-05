@@ -2,6 +2,7 @@
 // semantics: rows go queued → processing, then only after the provider
 // accepts do we call mark_outbound_sent. If the send fails, we requeue
 // with exponential backoff. Expired leases are recovered by the watchdog.
+import { isWhatsappBlocked } from "./blocklist.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { corsHeaders, json } from "../_shared/cors.ts";
 import { httpContext } from "../_shared/http.ts";
@@ -57,9 +58,27 @@ Deno.serve(async (req) => {
 
   const { data: claimed, error } = await sb.rpc("claim_outbound_batch", { p_limit: 10 });
   if (error) return h.fail("internal", 500, { details: { reason: String(error.message).slice(0, 200) } });
-  const rows = (claimed as Array<{ id: string; to_phone: string; body: string; attempts: number }> | null) ?? [];
+  const allRows = (claimed as Array<{ id: string; to_phone: string; body: string; attempts: number }> | null) ?? [];
 
-  const results: Array<{ id: string; ok: boolean; error?: string }> = [];
+  // Lista de não-contato por WhatsApp: todo envio passa por aqui, então esta é a trava que cobre lembrete de rolê,
+  // proativo e resposta à própria pessoa — e vale para número que se cadastra de novo. Compara só por dígitos.
+  const { data: blockRows } = await sb.from("whatsapp_blocklist").select("phone_digits");
+  const blocked = new Set<string>(((blockRows as Array<{ phone_digits: string }> | null) ?? []).map((r) => r.phone_digits));
+  const rows: typeof allRows = [];
+  const suppressed: Array<{ id: string; ok: boolean; error?: string }> = [];
+  for (const m of allRows) {
+    if (isWhatsappBlocked(m.to_phone, blocked)) {
+      await sb.from("outbound_messages").update({
+        status: "dead",
+        last_error: "blocklist:whatsapp",
+      }).eq("id", m.id);
+      suppressed.push({ id: m.id, ok: false, error: "blocklist:whatsapp" });
+    } else {
+      rows.push(m);
+    }
+  }
+
+  const results: Array<{ id: string; ok: boolean; error?: string }> = [...suppressed];
   let mediaFailures = 0;
   for (const m of rows) {
     let isSummaryPdf = false;
