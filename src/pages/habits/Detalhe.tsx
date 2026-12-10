@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ChevronLeft, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -109,6 +109,9 @@ function Legend() {
 export default function Detalhe() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  // "Voltar" leva de volta para onde a pessoa estava (Hoje ou Habitos), não sempre para a lista.
+  const backTo = (location.state as { from?: string } | null)?.from ?? "/h/habitos";
   const { views, paused, rules, today, logs, isLoading } = useHabitViews();
   const setStatus = useSetHabitStatus();
   const goals = useGoals();
@@ -165,7 +168,7 @@ export default function Detalhe() {
     <div className="px-4 pb-6">
       <section className="-mx-4 max-w-none rounded-b-[32px] bg-gradient-hero px-5 pb-7 pt-3 text-primary-foreground" aria-label="Força do hábito">
         <div className="flex items-center justify-between">
-          <Link to="/h/habitos" aria-label="Voltar" className="-ml-2 inline-flex h-11 w-11 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10"><ChevronLeft className="h-5 w-5" aria-hidden="true" /></Link>
+          <Link to={backTo} aria-label="Voltar" className="-ml-2 inline-flex h-11 w-11 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10"><ChevronLeft className="h-5 w-5" aria-hidden="true" /></Link>
           <button type="button" onClick={openEdit} className="inline-flex h-11 items-center rounded-full px-4 text-[14px] font-medium text-white transition-colors hover:bg-white/10">Editar</button>
         </div>
         <div className="mt-1 flex items-center gap-3">

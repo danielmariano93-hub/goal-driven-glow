@@ -54,11 +54,7 @@ export function recurringLine(v: HabitView, lastDone: string | null, today: stri
 }
 
 /** O dia de hoje conta como concluído? Parcial de quantidade, horário ou passos ainda não conta. */
-export function countsDone(v: HabitView): boolean {
-  const o = v.summary.today.outcome;
-  if (o === "done") return true;
-  return o === "minimum" && (v.form === "check" || v.form === "weekly");
-}
+export { countsDone } from "@/lib/habits/engine/standing";
 
 /** Quanto do dia já foi feito (0 a 1), para as formas que têm um total diário. Nulo nas demais. */
 export function dayFraction(v: HabitView): number | null {
