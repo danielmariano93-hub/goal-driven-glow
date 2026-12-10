@@ -57,7 +57,7 @@ export default function Habitos() {
             const streak = v.summary.streak;
             return (
               <li key={v.habit.id}>
-                <Link to={`/h/habito/${v.habit.id}`} className="flex items-center gap-3 rounded-2xl border border-border/60 bg-card p-3.5 shadow-card transition-colors hover:bg-muted/50">
+                <Link to={`/h/habito/${v.habit.id}`} state={{ from: "/h/habitos" }} className="flex items-center gap-3 rounded-2xl border border-border/60 bg-card p-3.5 shadow-card transition-colors hover:bg-muted/50">
                   <HabitTile title={v.habit.title} form={v.form} area={v.habit.area} size={42} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-display text-[14px] font-semibold leading-5 tracking-[-0.01em]">{v.habit.title}</p>
@@ -119,7 +119,7 @@ export default function Habitos() {
           <SectionLabel>Pausados</SectionLabel>
           <ul className="flex flex-col gap-2">
             {paused.map((v) => (
-              <li key={v.habit.id}><Link to={`/h/habito/${v.habit.id}`} className="block rounded-2xl border border-border/60 bg-card p-4 text-muted-foreground shadow-card"><p className="truncate font-display text-base font-semibold">{v.habit.title}</p><p className="text-xs">Pausado. Toque para retomar.</p></Link></li>
+              <li key={v.habit.id}><Link to={`/h/habito/${v.habit.id}`} state={{ from: "/h/habitos" }} className="block rounded-2xl border border-border/60 bg-card p-4 text-muted-foreground shadow-card"><p className="truncate font-display text-base font-semibold">{v.habit.title}</p><p className="text-xs">Pausado. Toque para retomar.</p></Link></li>
             ))}
           </ul>
         </>

@@ -75,7 +75,7 @@ describe("marcar", () => {
     expect(r?.action).toBe("habit_log_done");
     expect(r?.reply).toMatch(/Marcado: Meditar 5 min\./);
     expect(r?.reply).toMatch(/4 dias seguidos\./); // 07, 08, 09 + hoje
-    expect(r?.reply).toMatch(/Hoje: 1 de 3\./);
+    expect(r?.reply).toMatch(/No seu dia: 1 de 3 em dia\./);
     expect(r?.reply).toMatch(/desfaz/);
   });
   it("quantidade: li 12 páginas bate a meta", async () => {
@@ -107,7 +107,7 @@ describe("marcar", () => {
     const skip = await run(fakeDb(s), "hoje não");
     expect(skip?.reply).toMatch(/não rolou\. Sem culpa/);
     const min = await run(fakeDb(s), "só o mínimo");
-    expect(min?.reply).toMatch(/versão mínima de Meditar 5 min \(3 respirações\)\. Conta como feito/);
+    expect(min?.reply).toMatch(/Versão mínima de Meditar 5 min \(3 respirações\) — conta como feito/);
   });
   it("ontem grava no dia anterior", async () => {
     const db = fakeDb(snap());

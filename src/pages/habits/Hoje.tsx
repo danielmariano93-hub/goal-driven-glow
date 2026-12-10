@@ -9,6 +9,7 @@ import { AutomaticityCard } from "@/components/hb/AutomaticityCard";
 import { DayActionsSheet } from "@/components/hb/DayActionsSheet";
 import { QuickLogSheet } from "@/components/hb/QuickLogSheet";
 import { countsDone, dayFraction, formSubtitle, paceNote, paceOf, paceShort, paceTone, recurringLine } from "@/lib/habits/present";
+import { todayStanding } from "@/lib/habits/engine/standing";
 import { aggregateAdherence, dayAggregates, rowsFor } from "@/lib/habits/aggregate";
 import { AreaTile, RowCard, SectionLabel, WeekSteps } from "@/components/hb/kit";
 import { sentenceCase } from "@/lib/habits/format";
@@ -36,13 +37,12 @@ export default function Hoje() {
     const daily = views.filter((v) => v.summary.model === "daily");
     const dueToday = daily.filter((v) => v.summary.today.outcome !== "not_expected");
     // Teto só fecha no fim do dia, então não entra na contagem de "feitos hoje".
-    const counted = dueToday.filter((v) => v.form !== "ceiling");
     // Hábito semanal entra na conta como um item: "em dia" ou "meta batida" conta como feito; atrasado fica pendente.
     const weeklyAll = views.filter((v) => v.summary.model === "weekly");
     const weeklyPace = weeklyAll.map((v) => ({ v, p: paceOf(v, today) }));
     const pendingWeekly = weeklyPace.filter((x) => x.p && x.p.state !== "met" && x.p.state !== "on_track").map((x) => ({ v: x.v, p: x.p }));
-    const total = counted.filter((v) => v.summary.today.outcome !== "rest").length + weeklyAll.length;
-    const done = counted.filter(countsDone).length + weeklyPace.filter((x) => x.p && (x.p.state === "met" || x.p.state === "on_track")).length;
+    // Conta única de "em dia hoje" (mesma função usada na resposta do Nino, para não divergirem).
+    const { done, total } = todayStanding(views, today);
     return {
       days, total, done, pendingWeekly,
       dueToday,
@@ -119,7 +119,7 @@ export default function Hoje() {
           ) : null}
           {doneNow ? <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="animate-in zoom-in-50 fade-in duration-200"><path d="M5 12l5 5 9-10" /></svg> : o === "rest" ? <span className="text-[10px] font-medium">folga</span> : !simple ? <Plus className="h-5 w-5" strokeWidth={2.4} aria-hidden="true" /> : null}
         </button>
-        <Link to={`/h/habito/${v.habit.id}`} className="min-w-0 flex-1 py-1">
+        <Link to={`/h/habito/${v.habit.id}`} state={{ from: "/h/hoje" }} className="min-w-0 flex-1 py-1">
           <p className={cn("truncate font-display text-[14px] font-semibold leading-5", doneNow && "text-muted-foreground")}>{v.habit.title}</p>
           <p className="truncate text-xs leading-4 text-muted-foreground">{formSubtitle(v, today) || "Toque para ver o plano"}</p>
           {paceOf(v, today) ? <span className={cn("mt-1 inline-flex max-w-full rounded-full px-2 py-0.5 text-[11px] font-medium leading-4", paceTone(paceOf(v, today)!.state))}>{paceNote(paceOf(v, today))}</span> : null}
@@ -213,7 +213,7 @@ export default function Hoje() {
                       return (
                         <li key={v.habit.id} className="flex items-center gap-3 rounded-2xl border border-border/60 bg-card p-3 pr-2 shadow-card">
                           <AreaTile area={v.habit.area} title={v.habit.title} />
-                          <Link to={`/h/habito/${v.habit.id}`} className="min-w-0 flex-1 py-1">
+                          <Link to={`/h/habito/${v.habit.id}`} state={{ from: "/h/hoje" }} className="min-w-0 flex-1 py-1">
                             <p className="truncate font-display text-[14px] font-semibold leading-5">{v.habit.title}</p>
                             <p className={cn("truncate text-xs leading-4", r.tone === "overdue" ? "text-destructive" : "text-muted-foreground")}>{r.text}</p>
                           </Link>

@@ -1,4 +1,4 @@
-// Ritmo da semana de um hábito semanal. Só tela (não é espelhado no servidor).
+// Ritmo da semana de um hábito semanal. Compartilhado (tela + edge via sync-habits-core).
 import { diffDays } from "./dates";
 
 export type PaceState = "met" | "on_track" | "due_today" | "behind" | "out_of_reach";

@@ -1,7 +1,7 @@
 // Hábitos no WhatsApp (F2): marcar, consultar e desfazer por mensagem. Só para quem tem Hábitos liberado (`hb_access`).
 // Tudo é determinístico (sem IA) e falha fechado: qualquer dúvida devolve null e a conversa segue o caminho normal.
 // O registro vai por `hb_log_as` (mesma regra única da hb_log do app: janela de 7 dias, folgas, idempotência).
-import { addDays, automaticityDue, mergeAutoLogs, quitStats, summarizeHabit, type AutoCheckin, type CravingRow, type CycleRow, type HabitDef, type LogRow, type PauseRange, type SlipRow } from "../habits-core/index.ts";
+import { addDays, automaticityDue, mergeAutoLogs, quitStats, summarizeHabit, todayStanding, type AutoCheckin, type CravingRow, type CycleRow, type HabitDef, type LogRow, type PauseRange, type SlipRow } from "../habits-core/index.ts";
 import { interpretHabitMessage, type HabitIntent, type HabitLite, type HabitStatusWord } from "./interpret.ts";
 import { interpretQuitMessage } from "./quitInterpret.ts";
 
@@ -108,32 +108,44 @@ export function statusReply(vs: View[]): string | null {
 
 const STATUS_PT: Record<HabitStatusWord, string> = { done: "fiz", minimum: "mínimo", skipped: "hoje não", rest: "folga", quantity: "fiz" };
 
-function logReply(v: View, status: HabitStatusWord, quantity: number | undefined, all: View[], day: "today" | "yesterday"): string {
+/** Confirmação de um registro: fala do HÁBITO (com sequência), depois do DIA — total igual ao app (via todayStanding),
+ *  quanto falta e qual o próximo passo. Antes o "Hoje: 1 de 4" contava só os diários (o app conta 1/6) e colado ao
+ *  título parecia o progresso do próprio hábito. */
+function logReply(v: View, status: HabitStatusWord, quantity: number | undefined, all: View[], day: "today" | "yesterday", today: string): string {
   const { habit, summary } = v;
   const when = day === "yesterday" ? " de ontem" : "";
-  const count = day === "today" ? todayCount(all) : null;
-  const tail = count && count.total > 0 ? ` Hoje: ${count.done} de ${count.total}.` : "";
   const streak = summary.streak >= 2 && (status === "done" || status === "minimum" || status === "quantity")
     ? ` ${plural(summary.streak, summary.model === "weekly" ? "semana seguida" : "dia seguido", summary.model === "weekly" ? "semanas seguidas" : "dias seguidos")}.`
     : "";
+  let head: string;
   switch (status) {
     case "done":
-      return `Marcado${when}: ${habit.title}.${streak}${tail}`;
+      head = `✅ Marcado${when}: ${habit.title}.${streak}`; break;
     case "minimum":
-      return `Marcada a versão mínima${when} de ${habit.title}${habit.minimum_text ? ` (${habit.minimum_text})` : ""}. Conta como feito.${streak}${tail}`;
+      head = `✅ Versão mínima${when} de ${habit.title}${habit.minimum_text ? ` (${habit.minimum_text})` : ""} — conta como feito.${streak}`; break;
     case "quantity": {
       const target = habit.quantity_target ?? 0;
       const unit = habit.quantity_unit ? ` ${habit.quantity_unit}` : "";
       const q = quantity ?? 0;
-      return q >= target
-        ? `Anotei${when}: ${q}${unit} em ${habit.title}. Meta batida.${streak}${tail}`
-        : `Anotei${when}: ${q} de ${target}${unit} em ${habit.title}. Faltam ${Math.round((target - q) * 100) / 100}.${tail}`;
+      head = q >= target
+        ? `✅ Anotei${when}: ${q}${unit} em ${habit.title}. Meta batida.${streak}`
+        : `📝 Anotei${when}: ${q} de ${target}${unit} em ${habit.title}. Faltam ${Math.round((target - q) * 100) / 100}.`;
+      break;
     }
     case "skipped":
-      return `Anotado: ${habit.title}${when} não rolou. Sem culpa, amanhã é outro dia.${tail}`;
+      head = `Anotado: ${habit.title}${when} não rolou. Sem culpa, amanhã é outro dia.`; break;
     case "rest":
-      return `Folga${when} de ${habit.title} registrada. A sequência continua.${tail}`;
+      head = `Folga${when} de ${habit.title} registrada. A sequência continua.`; break;
   }
+  // Edição de ontem não fala do "dia de hoje".
+  if (day !== "today") return head;
+  const st = todayStanding(all, today);
+  if (st.total === 0) return head;
+  if (st.remaining === 0) return `${head}\n\n📊 No seu dia: ${st.done} de ${st.total}. Tudo fechado por hoje! 🎉`;
+  const next = st.pending[0]?.habit?.title;
+  const lines = [head, "", `📊 No seu dia: ${st.done} de ${st.total} em dia.`, `Faltam ${st.remaining} — dá para fechar hoje.`];
+  if (next) lines.push(`💡 Comece por ${next}.`);
+  return lines.join("\n");
 }
 
 function errorReply(message: string, title: string): string | null {
@@ -248,7 +260,7 @@ export async function handleHabitReply(
   const v2 = all2.find((x) => x.habit.id === v.habit.id)!;
   return {
     action: `habit_log_${intent.status}`,
-    reply: `${logReply(v2, intent.status, intent.kind === "log" ? intent.quantity : undefined, all2, intent.day)}\nSe foi engano, responda "desfaz".`,
+    reply: `${logReply(v2, intent.status, intent.kind === "log" ? intent.quantity : undefined, all2, intent.day, snap.today)}\nSe foi engano, responda "desfaz".`,
   };
 }
 
