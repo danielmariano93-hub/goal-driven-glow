@@ -90,7 +90,7 @@ const UNIT_BASE: Record<string, { fam: string; factor: number }> = {
 
 const canonUnit = (u: string | null | undefined): string | null => (u ? UNIT_CANON[norm(u)] ?? null : null);
 
-type QtyParse = { value: number | null; incompatible: boolean };
+type QtyParse = { value: number | null; incompatible: boolean; hadUnit: boolean };
 
 /**
  * Lê "<número> [unidade]" e devolve a quantidade já na unidade do hábito.
@@ -102,20 +102,20 @@ type QtyParse = { value: number | null; incompatible: boolean };
  */
 function parseQuantity(text: string, habitUnit: string | null): QtyParse {
   const m = text.match(/(\d+(?:[.,]\d+)?)\s*([a-z]+)?/);
-  if (!m) return { value: null, incompatible: false };
+  if (!m) return { value: null, incompatible: false, hadUnit: false };
   const n = Number(m[1].replace(",", "."));
-  if (!Number.isFinite(n)) return { value: null, incompatible: false };
+  if (!Number.isFinite(n)) return { value: null, incompatible: false, hadUnit: false };
 
   const msgUnit = m[2] ? canonUnit(m[2]) : null; // palavra não reconhecida (ex.: "páginas") -> null -> usa o número
-  if (!msgUnit) return { value: n, incompatible: false };
+  if (!msgUnit) return { value: n, incompatible: false, hadUnit: false };
 
   const habUnit = canonUnit(habitUnit);
-  if (!habUnit) return { value: null, incompatible: true }; // frase trouxe unidade, mas o hábito não tem unidade conversível
-  if (msgUnit === habUnit) return { value: n, incompatible: false };
+  if (!habUnit) return { value: null, incompatible: true, hadUnit: true }; // frase trouxe unidade, mas o hábito não tem unidade conversível
+  if (msgUnit === habUnit) return { value: n, incompatible: false, hadUnit: true };
 
   const a = UNIT_BASE[msgUnit], b = UNIT_BASE[habUnit];
-  if (!a || !b || a.fam !== b.fam) return { value: null, incompatible: true };
-  return { value: Math.round((n * a.factor / b.factor) * 1000) / 1000, incompatible: false };
+  if (!a || !b || a.fam !== b.fam) return { value: null, incompatible: true, hadUnit: true };
+  return { value: Math.round((n * a.factor / b.factor) * 1000) / 1000, incompatible: false, hadUnit: true };
 }
 
 function cueFrom(text: string): HabitStatusWord | null {
@@ -152,17 +152,25 @@ export function interpretHabitMessage(raw: string, ctx: InterpretContext): Habit
   const cue = cueFrom(text);
 
   // 1) Casamento com os hábitos pelo nome.
+  // O SUBSTANTIVO específico ("água") pesa mais que o verbo, porque é o objeto que diz QUAL hábito é.
+  // Assim "tomei 250 ml de água" vai para "Beber água", e não para "Tomar vitamina/Whey" (verbo "tomar" genérico).
   const scored = ctx.habits.map((h) => {
     const verbHit = pastForms(h.title).some((f) => hasWord(text, f));
     const stemHits = titleStems(h.title).filter((s) => hasStem(text, s)).length;
-    return { h, verbHit, stemHits, score: (verbHit ? 2 : 0) + stemHits };
+    return { h, verbHit, stemHits, score: (verbHit ? 2 : 0) + stemHits * 3 };
   }).filter((x) => x.score > 0);
 
   if (scored.length > 0) {
     const top = Math.max(...scored.map((x) => x.score));
     const best = scored.filter((x) => x.score === top);
     // Sem palavra de ação, só vale a forma verbal no passado ("treinei"). Substantivo solto ("água") não registra.
-    const status: HabitStatusWord | null = cue ?? (best.some((x) => x.verbHit) ? "done" : null);
+    let status: HabitStatusWord | null = cue ?? (best.some((x) => x.verbHit) ? "done" : null);
+    // Exceção: quantidade medida com unidade explícita ("250 ml de água") num hábito de quantidade
+    // é registro por si só, mesmo sem verbo de ação ("tomei água" sozinho continua não registrando).
+    if (!status && best.length === 1 && best[0].h.kind === "do_quantity") {
+      const q = parseQuantity(text, best[0].h.quantity_unit);
+      if (q.value != null && q.hadUnit) status = "quantity";
+    }
     if (!status) return null;
     // "dormi mal", "li pouco": a forma verbal sozinha não basta quando há palavra que nega ou relativiza.
     if (!cue && NEGATIVE_RX.test(text)) return null;

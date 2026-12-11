@@ -51,6 +51,18 @@ describe("registrar pelo nome do hábito", () => {
   it("unidade incompatível com o hábito falha fechado (não lança valor errado)", () => {
     expect(run("bebi 30 min")).toBeNull();
   });
+  it("substantivo específico ('água') vence verbo genérico ('tomei') de outros hábitos", () => {
+    // "Tomar vitamina/Whey" casam o verbo "tomei"; "Beber água" casa o objeto "água".
+    const vit = H("vit", "Tomar vitamina");
+    const whey = H("whey", "Tomar Whey");
+    const over = { habits: [vit, whey, agua, med] };
+    // Quantidade medida explícita registra na água, não pergunta pelos "Tomar ...".
+    expect(run("tomei mais 250 ml de água, registra", over)).toEqual({ kind: "log", habit_id: "agua", status: "quantity", quantity: 0.25, day: "today" });
+    expect(run("bebi 250 ml de água", over)).toMatchObject({ habit_id: "agua", status: "quantity", quantity: 0.25 });
+  });
+  it("'tomei água' sem quantidade medida continua não registrando (ambíguo)", () => {
+    expect(run("tomei água", { habits: [H("vit", "Tomar vitamina"), agua] })).toBeNull();
+  });
   it("ontem muda o dia", () => {
     expect(run("caminhei ontem")).toMatchObject({ habit_id: "cam", day: "yesterday" });
   });
