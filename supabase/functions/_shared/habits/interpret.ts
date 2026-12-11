@@ -72,11 +72,50 @@ export function titleStems(title: string): string[] {
 const hasWord = (text: string, form: string) => new RegExp(`(^|\\W)${form}(\\W|$)`).test(text);
 const hasStem = (text: string, stem: string) => new RegExp(`(^|\\W)${stem}`).test(text);
 
-function parseNumber(text: string): number | null {
-  const m = text.match(/(\d+(?:[.,]\d+)?)/);
-  if (!m) return null;
+// Unidades que sabemos converter. Fora destas (páginas, copos, passos…) a unidade é tratada como contagem simples.
+const UNIT_CANON: Record<string, string> = {
+  ml: "ml", mililitro: "ml", mililitros: "ml",
+  l: "l", lt: "l", litro: "l", litros: "l",
+  min: "min", minuto: "min", minutos: "min", mins: "min",
+  h: "h", hr: "h", hrs: "h", hora: "h", horas: "h",
+  km: "km", quilometro: "km", quilometros: "km",
+  m: "m", metro: "m", metros: "m",
+};
+// Conversão para uma base por família (volume em ml, tempo em min, distância em m).
+const UNIT_BASE: Record<string, { fam: string; factor: number }> = {
+  ml: { fam: "vol", factor: 1 }, l: { fam: "vol", factor: 1000 },
+  min: { fam: "time", factor: 1 }, h: { fam: "time", factor: 60 },
+  m: { fam: "dist", factor: 1 }, km: { fam: "dist", factor: 1000 },
+};
+
+const canonUnit = (u: string | null | undefined): string | null => (u ? UNIT_CANON[norm(u)] ?? null : null);
+
+type QtyParse = { value: number | null; incompatible: boolean };
+
+/**
+ * Lê "<número> [unidade]" e devolve a quantidade já na unidade do hábito.
+ *  - sem número: { value:null } (a frase vira "feito", sem quantidade);
+ *  - sem unidade na frase, ou palavra que não é unidade conhecida: usa o número na unidade do hábito;
+ *  - unidade compatível: converte (250 ml -> 0,25 em litros; 30 min -> 0,5 em horas);
+ *  - unidade incompatível (ex.: "250 min" num hábito em litros): { incompatible:true },
+ *    para o caminho determinístico falhar fechado em vez de lançar um valor errado.
+ */
+function parseQuantity(text: string, habitUnit: string | null): QtyParse {
+  const m = text.match(/(\d+(?:[.,]\d+)?)\s*([a-z]+)?/);
+  if (!m) return { value: null, incompatible: false };
   const n = Number(m[1].replace(",", "."));
-  return Number.isFinite(n) ? n : null;
+  if (!Number.isFinite(n)) return { value: null, incompatible: false };
+
+  const msgUnit = m[2] ? canonUnit(m[2]) : null; // palavra não reconhecida (ex.: "páginas") -> null -> usa o número
+  if (!msgUnit) return { value: n, incompatible: false };
+
+  const habUnit = canonUnit(habitUnit);
+  if (!habUnit) return { value: null, incompatible: true }; // frase trouxe unidade, mas o hábito não tem unidade conversível
+  if (msgUnit === habUnit) return { value: n, incompatible: false };
+
+  const a = UNIT_BASE[msgUnit], b = UNIT_BASE[habUnit];
+  if (!a || !b || a.fam !== b.fam) return { value: null, incompatible: true };
+  return { value: Math.round((n * a.factor / b.factor) * 1000) / 1000, incompatible: false };
 }
 
 function cueFrom(text: string): HabitStatusWord | null {
@@ -130,8 +169,10 @@ export function interpretHabitMessage(raw: string, ctx: InterpretContext): Habit
     if (best.length > 1) return { kind: "ask", status, candidates: best.map((x) => x.h.id), day };
     const h = best[0].h;
     if (h.kind === "do_quantity" && (status === "done" || status === "quantity")) {
-      const q = parseNumber(text);
-      if (q != null && q >= 0 && q <= 100000) return { kind: "log", habit_id: h.id, status: "quantity", quantity: q, day };
+      const q = parseQuantity(text, h.quantity_unit);
+      if (q.value != null && q.value >= 0 && q.value <= 100000) return { kind: "log", habit_id: h.id, status: "quantity", quantity: q.value, day };
+      // Número com unidade incompatível (ex.: "250 min" de um hábito em litros): não arrisca lançar errado.
+      if (q.incompatible) return null;
     }
     return { kind: "log", habit_id: h.id, status: status === "quantity" ? "done" : status, day };
   }

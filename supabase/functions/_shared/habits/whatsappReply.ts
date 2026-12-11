@@ -66,6 +66,15 @@ const cueMinutes = (cue: string | null): number | null => {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** Quantidade com unidade, legível: em litros abaixo de 1 mostra em ml (0,25 litros -> "250 ml"). */
+function fmtQty(n: number, unit: string | null): string {
+  const u = (unit ?? "").trim();
+  const canon = u.toLowerCase();
+  if ((canon === "litros" || canon === "litro" || canon === "l") && n > 0 && n < 1) return `${Math.round(n * 1000)} ml`;
+  const num = String(Math.round(n * 100) / 100).replace(".", ",");
+  return u ? `${num} ${u}` : num;
+}
+
 type View = { habit: HbSnapshotAs["habits"][number]; def: HabitDef; summary: ReturnType<typeof summarizeHabit> };
 
 const pausesOf = (snap: HbSnapshotAs, id: string): PauseRange[] => (snap.pauses ?? []).filter((p) => p.habit_id === id).map((p) => ({ from: p.from, to: p.to }));
@@ -125,11 +134,15 @@ function logReply(v: View, status: HabitStatusWord, quantity: number | undefined
       head = `✅ Versão mínima${when} de ${habit.title}${habit.minimum_text ? ` (${habit.minimum_text})` : ""} — conta como feito.${streak}`; break;
     case "quantity": {
       const target = habit.quantity_target ?? 0;
-      const unit = habit.quantity_unit ? ` ${habit.quantity_unit}` : "";
+      const u = habit.quantity_unit;
       const q = quantity ?? 0;
+      const qShown = fmtQty(q, u);
+      // Quando a entrada ficou na mesma unidade do alvo, não repete a unidade ("4 de 10 páginas");
+      // quando trocou (0,25 litros vira "250 ml"), mantém ("250 ml de 2 litros").
+      const qProgress = u && qShown.endsWith(u) ? qShown.slice(0, -u.length).trim() : qShown;
       head = q >= target
-        ? `✅ Anotei${when}: ${q}${unit} em ${habit.title}. Meta batida.${streak}`
-        : `📝 Anotei${when}: ${q} de ${target}${unit} em ${habit.title}. Faltam ${Math.round((target - q) * 100) / 100}.`;
+        ? `✅ Anotei${when}: ${qShown} em ${habit.title}. Meta batida.${streak}`
+        : `📝 Anotei${when}: ${qProgress} de ${fmtQty(target, u)} em ${habit.title}. Faltam ${fmtQty(Math.round((target - q) * 100) / 100, u)}.`;
       break;
     }
     case "skipped":

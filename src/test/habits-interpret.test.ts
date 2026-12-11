@@ -41,6 +41,16 @@ describe("registrar pelo nome do hábito", () => {
     expect(run("bebi 1,5 litros")).toMatchObject({ kind: "log", habit_id: "agua", status: "quantity", quantity: 1.5 });
     expect(run("li hoje")).toMatchObject({ kind: "log", habit_id: "ler", status: "done" });
   });
+  it("converte a unidade escrita para a unidade do hábito", () => {
+    // 250 ml num hábito em litros: 0,25 (antes virava 250 litros e dava 'meta batida').
+    expect(run("bebi 250 ml de água")).toEqual({ kind: "log", habit_id: "agua", status: "quantity", quantity: 0.25, day: "today" });
+    expect(run("bebi 500ml")).toMatchObject({ habit_id: "agua", status: "quantity", quantity: 0.5 });
+    expect(run("bebi 2 litros")).toMatchObject({ habit_id: "agua", status: "quantity", quantity: 2 });
+    expect(run("bebi 2 l")).toMatchObject({ habit_id: "agua", status: "quantity", quantity: 2 });
+  });
+  it("unidade incompatível com o hábito falha fechado (não lança valor errado)", () => {
+    expect(run("bebi 30 min")).toBeNull();
+  });
   it("ontem muda o dia", () => {
     expect(run("caminhei ontem")).toMatchObject({ habit_id: "cam", day: "yesterday" });
   });

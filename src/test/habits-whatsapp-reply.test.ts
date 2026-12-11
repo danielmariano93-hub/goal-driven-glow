@@ -88,6 +88,15 @@ describe("marcar", () => {
     const r = await run(fakeDb(snap()), "li 4 páginas");
     expect(r?.reply).toMatch(/4 de 10 páginas.*Faltam 6/);
   });
+  it("250 ml num hábito em litros converte e não diz 'meta batida'", async () => {
+    const s = snap({ habits: [habit({ id: "agua", title: "Beber 2 L de água", kind: "do_quantity", quantity_target: 2, quantity_unit: "litros", quantity_period: "day" })], logs: [] });
+    const db = fakeDb(s);
+    const r = await run(db, "bebi 250 ml de água");
+    expect(db.calls.find((c) => c.fn === "hb_log_as")!.args).toMatchObject({ p_habit: "agua", p_status: "quantity", p_quantity: 0.25 });
+    expect(r?.reply).toMatch(/250 ml de 2 litros em Beber 2 L de água\. Faltam 1,75 litros/);
+    expect(r?.reply).not.toMatch(/Meta batida/);
+    expect(r?.reply).not.toMatch(/litros em Beber.*Meta batida/); // nunca "250 litros"
+  });
   it("'feito' sem nome com dois pendentes não grava nada", async () => {
     const s = snap({ logs: [...snap().logs, { habit_id: "med", local_date: "2026-11-10", status: "done", quantity: null }] });
     const db = fakeDb(s);
