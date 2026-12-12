@@ -120,7 +120,7 @@ const STATUS_PT: Record<HabitStatusWord, string> = { done: "fiz", minimum: "mín
 /** Confirmação de um registro: fala do HÁBITO (com sequência), depois do DIA — total igual ao app (via todayStanding),
  *  quanto falta e qual o próximo passo. Antes o "Hoje: 1 de 4" contava só os diários (o app conta 1/6) e colado ao
  *  título parecia o progresso do próprio hábito. */
-function logReply(v: View, status: HabitStatusWord, quantity: number | undefined, all: View[], day: "today" | "yesterday", today: string): string {
+function logReply(v: View, status: HabitStatusWord, quantity: number | undefined, all: View[], day: "today" | "yesterday", today: string, added?: number): string {
   const { habit, summary } = v;
   const when = day === "yesterday" ? " de ontem" : "";
   const streak = summary.streak >= 2 && (status === "done" || status === "minimum" || status === "quantity")
@@ -135,14 +135,22 @@ function logReply(v: View, status: HabitStatusWord, quantity: number | undefined
     case "quantity": {
       const target = habit.quantity_target ?? 0;
       const u = habit.quantity_unit;
-      const q = quantity ?? 0;
+      const q = quantity ?? 0; // total do dia (já acumulado), igual ao app
       const qShown = fmtQty(q, u);
       // Quando a entrada ficou na mesma unidade do alvo, não repete a unidade ("4 de 10 páginas");
       // quando trocou (0,25 litros vira "250 ml"), mantém ("250 ml de 2 litros").
       const qProgress = u && qShown.endsWith(u) ? qShown.slice(0, -u.length).trim() : qShown;
-      head = q >= target
-        ? `✅ Anotei${when}: ${qShown} em ${habit.title}. Meta batida.${streak}`
-        : `📝 Anotei${when}: ${qProgress} de ${fmtQty(target, u)} em ${habit.title}. Faltam ${fmtQty(Math.round((target - q) * 100) / 100, u)}.`;
+      const falta = fmtQty(Math.round((target - q) * 100) / 100, u);
+      // Quando somou a um total que já existia no dia, mostra o quanto entrou ("+250 ml") e o total.
+      if (added != null && Math.round((added - q) * 1000) / 1000 !== 0) {
+        head = q >= target
+          ? `✅ Anotei${when} +${fmtQty(added, u)} em ${habit.title}: ${qShown} no total. Meta batida.${streak}`
+          : `📝 Anotei${when} +${fmtQty(added, u)} em ${habit.title}. Hoje: ${qProgress} de ${fmtQty(target, u)}. Faltam ${falta}.`;
+      } else {
+        head = q >= target
+          ? `✅ Anotei${when}: ${qShown} em ${habit.title}. Meta batida.${streak}`
+          : `📝 Anotei${when}: ${qProgress} de ${fmtQty(target, u)} em ${habit.title}. Faltam ${falta}.`;
+      }
       break;
     }
     case "skipped":
@@ -257,9 +265,18 @@ export async function handleHabitReply(
   const v = all.find((x) => x.habit.id === intent.habit_id);
   if (!v) return null;
   const date = intent.day === "yesterday" ? addDays(snap.today, -1) : snap.today;
+
+  // Quantidade SOMA ao total do dia (igual ao "+" do app, que parte do total atual), em vez de sobrescrever.
+  // Assim "tomei mais 250 ml" acrescenta ao que já estava registrado no dia.
+  const added = intent.status === "quantity" && intent.kind === "log" ? intent.quantity ?? 0 : undefined;
+  const prevQty = intent.status === "quantity"
+    ? (snap.logs.find((l) => l.habit_id === v.habit.id && l.local_date === date && l.status === "quantity")?.quantity ?? 0)
+    : 0;
+  const totalQty = intent.status === "quantity" ? Math.round(((prevQty ?? 0) + (added ?? 0)) * 1000) / 1000 : null;
+
   const { error: logErr } = await sb.rpc("hb_log_as", {
     p_user: args.userId, p_habit: v.habit.id, p_date: date, p_status: intent.status,
-    p_quantity: intent.status === "quantity" ? intent.quantity ?? null : null, p_note: null, p_source: "whatsapp",
+    p_quantity: totalQty, p_note: null, p_source: "whatsapp",
     p_idem: args.idempotencyKey ? `${args.idempotencyKey}:${v.habit.id}` : null,
   });
   if (logErr) {
@@ -267,13 +284,13 @@ export async function handleHabitReply(
     if (friendly) return { action: "habit_rejected", reply: friendly };
     throw new Error(`hb_log_as: ${String(logErr.message ?? logErr).slice(0, 120)}`);
   }
-  const newLog: LogRow = { habit_id: v.habit.id, local_date: date, status: intent.status, quantity: intent.status === "quantity" ? intent.quantity ?? null : null };
+  const newLog: LogRow = { habit_id: v.habit.id, local_date: date, status: intent.status, quantity: totalQty };
   const logs2 = [...snap.logs.filter((l) => !(l.habit_id === newLog.habit_id && l.local_date === newLog.local_date)), newLog];
   const all2 = views(snap, mergeAutoLogs(logs2, snap.auto_logs ?? []));
   const v2 = all2.find((x) => x.habit.id === v.habit.id)!;
   return {
     action: `habit_log_${intent.status}`,
-    reply: `${logReply(v2, intent.status, intent.kind === "log" ? intent.quantity : undefined, all2, intent.day, snap.today)}\nSe foi engano, responda "desfaz".`,
+    reply: `${logReply(v2, intent.status, totalQty ?? undefined, all2, intent.day, snap.today, added)}\nSe foi engano, responda "desfaz".`,
   };
 }
 
