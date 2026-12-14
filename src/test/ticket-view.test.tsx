@@ -18,10 +18,10 @@ window.scrollTo = vi.fn() as never;
 beforeEach(() => { sessionStorage.clear(); localStorage.clear(); });
 
 describe("Ticket em três abas", () => {
-  it("Resumo mostra saldo, próxima recarga, limite/margem/autonomia e desempenho", () => {
+  it("Resumo mostra saldo, próxima recarga, ritmo/limite e desempenho", () => {
     render(<TicketView {...props} />);
-    expect(screen.getByTestId("ticket-hero").textContent).toContain("Próxima recarga prevista em 27/11");
-    expect(screen.getByTestId("ticket-daily-kpis").textContent).toMatch(/Limite diário.*Margem diária.*Autonomia/);
+    expect(screen.getByTestId("ticket-hero").textContent).toContain("Próxima recarga em 27/11");
+    expect(screen.getByTestId("ticket-daily-kpis").textContent).toMatch(/Ritmo.*Limite diário/);
     expect(screen.getByTestId("ticket-performance")).toBeTruthy();
     expect(screen.queryByTestId("ticket-statement")).toBeNull();
   });

@@ -25,7 +25,7 @@ export function PerformanceGrid({ perf, title }: { perf: Performance; title: str
     { k: "Desembolso próprio", v: formatBRL(c.own), d: p ? moneyDelta(c.own, p.own) : null, hint: "alimentação paga com conta ou cartão" },
     { k: "Alimentação total", v: formatBRL(c.total), d: p ? moneyDelta(c.total, p.total) : null, hint: "Ticket + bolso" },
     perf.cycle.open
-      ? { k: "Ritmo do Ticket", v: c.ticket_per_day === null ? "—" : `${formatBRL(c.ticket_per_day)}/dia`, d: p && p.ticket_per_day !== null && c.ticket_per_day !== null ? moneyDelta(c.ticket_per_day, p.ticket_per_day) : null, hint: `${c.days} dias observados` }
+      ? { k: "Ritmo no ciclo", v: c.ticket_per_day === null ? "—" : `${formatBRL(c.ticket_per_day)}/dia`, d: p && p.ticket_per_day !== null && c.ticket_per_day !== null ? moneyDelta(c.ticket_per_day, p.ticket_per_day) : null, hint: `Ticket ÷ ${c.days} dias desde a recarga` }
       : { k: "Pago com Ticket", v: formatBRL(c.ticket), d: p ? moneyDelta(c.ticket, p.ticket) : null, hint: closedDiffLen ? `ciclo de ${c.days} dias; anterior de ${p!.days}` : `${c.days} dias` },
   ];
   return (

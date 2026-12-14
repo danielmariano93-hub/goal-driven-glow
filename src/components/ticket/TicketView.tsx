@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBRL } from "@/lib/engine/facts";
-import { restDaysText, restDaysToFit } from "@/lib/engine/restDays";
 import {
-  balanceSeries, benefitAddDays, computeBalance, computeBenefitState, foodSourceByCycle, merchantBreakdown, suggestions, ticketCycles, weekdayPattern, whatIf,
+  balanceSeries, computeBalance, computeBenefitState, foodSourceByCycle, merchantBreakdown, suggestions, ticketCycles, weekdayPattern, whatIf,
   type BenefitStatus, type BenefitWalletConfig,
 } from "@/lib/engine/benefitWallet";
 import {
-  backtestForecast, cycleStages, dailyKpis, knownWindow, merchantRanking, ownAfterDepletion, performance, sourceSwap, ticketFoodRows, weekdayAverages, weekdayCapOpportunity, weekdayForecast, weekdayPeak,
+  cycleStages, dailyKpis, knownWindow, merchantRanking, ownAfterDepletion, performance, sourceSwap, ticketFoodRows, weekdayAverages, weekdayCapOpportunity, weekdayPeak,
   WEEKDAY_FULL, WEEKDAY_PLURAL, type FoodRow, type SourceFilter, type StatementRow,
 } from "@/lib/engine/ticketAnalytics";
 import type { BenefitEntryRow, OwnFoodRow } from "@/lib/db/benefitWallet";
@@ -109,13 +108,12 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
       ...own.map((o) => ({ id: o.id, date: o.occurred_at, source: "own" as const, kind: "purchase" as const, merchant: o.merchant, amount: Math.abs(o.amount), editable: false })),
     ];
     const initial = initialCycleStart ? cycles.findIndex((c) => c.start === initialCycleStart) : -1;
-    const backtest = backtestForecast(cycles, rows);
-    return { state, tips, cycles, rows, spentToday, defaultIdx: def, initialIdx: initial >= 0 ? initial : null, bySource, statement, backtest, series: balanceSeries(wallet, entries, today) };
+    return { state, tips, cycles, rows, spentToday, defaultIdx: def, initialIdx: initial >= 0 ? initial : null, bySource, statement, series: balanceSeries(wallet, entries, today) };
     // initialCycleStart só vale na abertura
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wallet, entries, own, today]);
 
-  const { state, tips, cycles, rows, spentToday, defaultIdx, initialIdx, bySource, statement, series, backtest } = m;
+  const { state, tips, cycles, rows, spentToday, defaultIdx, initialIdx, bySource, statement, series } = m;
   const idx = Math.min(cycleIdx ?? initialIdx ?? defaultIdx, cycles.length - 1);
   const cyc = cycles[idx];
   const prevCyc = idx > 0 ? cycles[idx - 1] : null;
@@ -146,13 +144,10 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
   const k = dailyKpis(state);
   const simActive = rate !== null && Math.abs(rate - state.rate.per_day) > 0.005;
   const sim = rate !== null ? whatIf(state, rate) : null;
-  const rest = state.balance !== null && state.rate.per_day > 0 ? restDaysToFit(state.balance, state.cycle.days_left, state.rate.per_day) : null;
   const tl = todayLine(state, brl2, dm);
-  const curCycle = cycles[cycles.length - 1];
   const capCycle = cycles[defaultIdx];
   const capWin = capCycle ? knownWindow(capCycle, today, spentToday) : null;
   const capOpp = capWin ? weekdayCapOpportunity(weekdayAverages(rows, "ticket", capWin.from, capWin.to)) : null;
-  const wkNow = curCycle && state.balance !== null && state.cycle.days_left > 0 ? weekdayForecast(rows, today, benefitAddDays(state.cycle.next, -1)) : null;
   const swap = ownReady && perfResumo?.cycle.open ? sourceSwap(merchantRanking(rows, perfResumo.window, null), proj?.leftover ?? null) : null;
   const opps = [
     ...(capOpp && capWin ? [{
@@ -160,7 +155,8 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
       body: `No ciclo de ${dm(capWin.from)} a ${dm(capWin.to)}, ${WEEKDAY_FULL[capOpp.weekday].toLowerCase()} custou em média ${brl2(capOpp.avg)} por dia no Ticket, ${num1(capOpp.ratio)} vezes a média dos outros dias (${brl2(capOpp.others_avg)}). Com esse teto, você segura cerca de ${brl2(capOpp.monthly)} por ciclo.`,
       badge: `~ ${brl2(capOpp.monthly)}/ciclo`, cta: null as null | { label: string; run: () => void },
     }] : []),
-    ...tips.filter((t) => t.id !== "weekday_cap").map((t) => ({ id: t.id as string, title: t.title, body: t.body, badge: t.monthly_saving !== null ? `~ ${brl2(t.monthly_saving)}/mês` : null, cta: null as null | { label: string; run: () => void } })),
+    // `daily_cap` ("R$ X por dia fecha o ciclo") é o Limite diário repetido — já está no topo e no KPI; não vira "ação".
+    ...tips.filter((t) => t.id !== "weekday_cap" && t.id !== "daily_cap").map((t) => ({ id: t.id as string, title: t.title, body: t.body, badge: t.monthly_saving !== null ? `~ ${brl2(t.monthly_saving)}/mês` : null, cta: null as null | { label: string; run: () => void } })),
     ...(swap ? [{
       id: "source_swap", title: "Pagar com Ticket onde ele já é aceito",
       body: `Neste período saíram ${brl2(swap.amount)}${swap.capped ? " (limitado ao que deve sobrar no Ticket)" : ""} do bolso em lugares onde você já usou o Ticket: ${swap.merchants.join(", ")}. Não é economia: o gasto é o mesmo, só muda a fonte.`,
@@ -200,10 +196,14 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
                   <div>
                     <div className="text-4xl font-bold tracking-tight tabular-nums">{brl2(state.balance)}</div>
                     <div className="text-xs text-muted-foreground">
-                      {state.estimated ? `Estimado para hoje · última leitura há ${state.reading_age_days} ${state.reading_age_days === 1 ? "dia" : "dias"}` : "Saldo informado hoje"}
+                      {state.estimated
+                        ? <>Estimado para hoje · última leitura há {state.reading_age_days} {state.reading_age_days === 1 ? "dia" : "dias"}{(state.reading_age_days ?? 0) > 7 && <> · <button type="button" onClick={() => onAdd("reading")} className="font-semibold text-primary">atualizar</button></>}</>
+                        : "Saldo informado hoje"}
                     </div>
                   </div>
-                  <div className="text-sm">Próxima recarga prevista em <strong className="font-semibold">{dm(state.cycle.next)}</strong> · {state.cycle.days_left} {state.cycle.days_left === 1 ? "dia" : "dias"} de consumo até lá</div>
+                  <div className="text-sm">Próxima recarga em <strong className="font-semibold">{dm(state.cycle.next)}</strong> · faltam {state.cycle.days_left} {state.cycle.days_left === 1 ? "dia" : "dias"}</div>
+                  {/* Mensagem principal: dá para fechar o ciclo e quanto cabe por dia. */}
+                  {tl && <p className="text-[15px] font-semibold leading-snug" data-testid="ticket-headline">{tl}</p>}
                   <div>
                     <div className="h-2.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${usedPct}%` }} /></div>
                     <div className="mt-1.5 flex justify-between text-xs text-muted-foreground">
@@ -212,7 +212,6 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
                     </div>
                   </div>
                   {state.inconsistent && <p className="rounded-xl bg-warning/15 p-3 text-sm">O saldo calculado ficou negativo: falta lançar algum gasto ou atualizar o saldo.</p>}
-                  {(state.reading_age_days ?? 0) > 7 && <p className="rounded-xl bg-muted/50 p-3 text-sm">Saldo informado há mais de uma semana. <button type="button" onClick={() => onAdd("reading")} className="font-semibold text-primary">Atualizar saldo</button></p>}
                   <details className="rounded-xl bg-muted/50 px-3 py-2 text-sm">
                     <summary className="min-h-9 cursor-pointer py-1.5 font-semibold">Como chegamos a esse saldo</summary>
                     <dl className="pb-1">
@@ -234,18 +233,16 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
 
             {state.balance !== null && (
               <>
+                {/* Dois números que contrastam: o que gasto por dia × o que cabe por dia. O resto (margem, autonomia)
+                    é só este par recalculado e já aparece no topo e na projeção. */}
                 <div className="grid grid-cols-2 gap-2.5" data-testid="ticket-daily-kpis">
                   {[
-                    ["Ritmo", k.rate !== null ? `${brl2(k.rate)}/dia` : "—", k.rate !== null ? `média dos últimos ${state.rate.days_observed} dias fechados` : "sem histórico suficiente"],
-                    ["Limite diário", k.limit !== null ? `${brl2(k.limit)}/dia` : "—", "saldo ÷ dias até a recarga"],
-                    ["Margem diária", k.margin !== null ? `${k.margin >= 0 ? "+" : "−"}${brl2(Math.abs(k.margin))}` : "—", k.margin === null ? "precisa de ritmo" : k.margin >= 0 ? "folga no modelo, não meta de gasto" : "acima do limite"],
-                    ["Autonomia", k.autonomy_days !== null ? `${num1(k.autonomy_days)} dias` : "—", k.autonomy_days === null ? "sem estimativa de esgotamento" : k.uncovered_days ? `${num1(k.uncovered_days)} de ${k.days_left} dias sem cobertura` : `cobre os ${k.days_left} dias até a recarga`],
+                    ["Ritmo", k.rate !== null ? `${brl2(k.rate)}/dia` : "—", k.rate !== null ? `o que você gasta · média de ${state.rate.days_observed} dias` : "sem histórico suficiente"],
+                    ["Limite diário", k.limit !== null ? `${brl2(k.limit)}/dia` : "—", "o que cabe · saldo ÷ dias até a recarga"],
                   ].map(([kk, v, s]) => (
                     <div key={kk} className="surface-card p-3"><div className="text-xs text-muted-foreground">{kk}</div><div className="mt-1 text-[20px] font-bold tabular-nums leading-tight">{v}</div><div className="text-[11px] leading-snug text-muted-foreground">{s}</div></div>
                   ))}
                 </div>
-                {tl ? <p className="px-1 text-sm text-muted-foreground" data-testid="ticket-today-remaining">{tl}</p> : null}
-                {rest ? <p className="px-1 text-sm text-muted-foreground" data-testid="ticket-rest-days">{restDaysText(rest)}</p> : null}
 
                 <section className="surface-card flex flex-col gap-3 p-5" data-testid="ticket-forecast">
                   <div className="flex items-baseline justify-between"><h2 className="font-bold">Como o ciclo fecha</h2><span className="text-xs text-muted-foreground">{dm(state.cycle.start)} a {dm(state.cycle.next)}</span></div>
@@ -257,7 +254,6 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
                         ? <>No ritmo de {brl2(state.rate.per_day)}/dia, o saldo acaba em <strong className="font-semibold">{dm(proj.depletion_date)}</strong>. Faltariam cerca de {brl2(proj.shortfall)} até a recarga, se o consumo continuar assim.</>
                         : <>No ritmo de {brl2(state.rate.per_day)}/dia, sobram cerca de <strong className="font-semibold">{brl2(proj.leftover)}</strong> antes da recarga{wallet.carries_over ? ", e a sobra passa para o próximo ciclo" : ""}.</>}
                   </p>
-                  <ForecastModelNote backtest={backtest} weekdayNow={wkNow} balance={state.day_start_balance} until={benefitAddDays(state.cycle.next, -1)} />
                   {k.rate !== null && (
                     <div className="flex flex-col gap-2 border-t border-border pt-3">
                       <label htmlFor="ticket-sim-rate" className="text-sm font-semibold">E se eu gastar por dia...</label>
@@ -378,23 +374,3 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
   );
 }
 
-/** Previsão por dia da semana (P2): só substitui o ritmo constante se ganhou no teste retroativo; até lá, aparece
- *  como teste, com versão, horizonte e erro médio de cada modelo. */
-function ForecastModelNote({ backtest, weekdayNow, balance, until }: { backtest: ReturnType<typeof backtestForecast>; weekdayNow: number | null; balance: number | null; until: string }) {
-  if (weekdayNow === null || balance === null) return null;
-  const left = Math.round((balance - weekdayNow) * 100) / 100;
-  const n = backtest.cases.length;
-  return (
-    <div className="rounded-xl bg-muted/50 p-3 text-[13px] leading-relaxed" data-testid="ticket-forecast-model">
-      <div>
-        Considerando o dia da semana, o consumo até {dm(until)} seria de {formatBRL(weekdayNow)}:{" "}
-        {left >= 0 ? <>sobrariam cerca de {formatBRL(left)}.</> : <>faltariam cerca de {formatBRL(-left)}.</>}
-      </div>
-      <div className="text-xs text-muted-foreground">
-        {n === 0
-          ? "Modelo em teste: ainda não há ciclo encerrado com histórico suficiente para comparar."
-          : `${backtest.better ? "Este modelo errou menos" : "Ainda em teste: o ritmo constante continua sendo a previsão oficial"} · ${n} ${n === 1 ? "ciclo testado" : "ciclos testados"} a partir do dia ${backtest.cut_day}, erro médio ${formatBRL(backtest.mae_weekday ?? 0)} contra ${formatBRL(backtest.mae_constant ?? 0)} do ritmo constante.`}
-      </div>
-    </div>
-  );
-}
