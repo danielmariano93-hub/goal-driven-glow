@@ -65,20 +65,22 @@ Deno.serve(async (req) => {
   const { data: blockRows } = await sb.from("whatsapp_blocklist").select("phone_digits");
   const blocked = new Set<string>(((blockRows as Array<{ phone_digits: string }> | null) ?? []).map((r) => r.phone_digits));
   const rows: typeof allRows = [];
-  const suppressed: Array<{ id: string; ok: boolean; error?: string }> = [];
+  // Bloqueio é decisão do dono, não falha de entrega: não conta como erro (nem no batimento do job, nem no
+  // incidente "outbound_delivery_failed"), senão vira alarme crítico falso a cada mensagem para o número bloqueado.
+  const suppressed: Array<{ id: string; ok: boolean; error?: string; skipped?: string }> = [];
   for (const m of allRows) {
     if (isWhatsappBlocked(m.to_phone, blocked)) {
       await sb.from("outbound_messages").update({
         status: "dead",
         last_error: "blocklist:whatsapp",
       }).eq("id", m.id);
-      suppressed.push({ id: m.id, ok: false, error: "blocklist:whatsapp" });
+      suppressed.push({ id: m.id, ok: true, skipped: "blocklist:whatsapp" });
     } else {
       rows.push(m);
     }
   }
 
-  const results: Array<{ id: string; ok: boolean; error?: string }> = [...suppressed];
+  const results: Array<{ id: string; ok: boolean; error?: string; skipped?: string }> = [...suppressed];
   let mediaFailures = 0;
   for (const m of rows) {
     let isSummaryPdf = false;

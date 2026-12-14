@@ -25,6 +25,7 @@ import { amountFromQuotedBody, classifyInbound } from "../_shared/messaging/waha
 import { maskLid, resolveLidToPhone } from "../_shared/messaging/lidResolver.ts";
 import { buildAssessorLink } from "../_shared/messaging/appUrl.ts";
 import { shouldFallbackForMedia, isUniqueViolation } from "../_shared/messaging/mediaFallback.ts";
+import { UNLINKED_IGNORED_REASON, UNLINKED_NOTICE_BODY, unlinkedNoticeKey } from "../_shared/messaging/unlinkedNotice.ts";
 import { runOrchestrator, FRIENDLY_ORCHESTRATOR_ERROR } from "../_shared/agent/orchestrator.ts";
 import { participantSplitReply } from "../_shared/messaging/splitParticipantSupport.ts";
 import { handleParticipantInbound } from "../_shared/split/participantPipeline.ts";
@@ -507,13 +508,25 @@ Deno.serve(async (req) => {
         return await supportSplitParticipant(participant, expense);
       }
     }
-    await sb.from("outbound_messages").insert({
+    // Um aviso por número a cada 12 h (a chave de idempotência recusa o repetido, inclusive em rajada).
+    const { error: noticeErr } = await sb.from("outbound_messages").insert({
       to_phone: evt.from_phone,
-      body: "Olá! Este número ainda não está vinculado a uma conta do MeuNino. Abra o app, gere um código de verificação e me envie por aqui — te espero. 💛",
+      body: UNLINKED_NOTICE_BODY,
       kind: "system",
+      inbound_message_id,
+      idempotency_key: unlinkedNoticeKey(phone_hash, Date.now()),
     });
-    triggerDispatcher();
-    return json({ ok: true, unlinked: true });
+    const noticeQueued = !noticeErr;
+    if (noticeErr && !isUniqueViolation(noticeErr)) {
+      console.error("[webhook] unlinked_notice_insert_failed", String(noticeErr.message ?? "").slice(0, 200));
+    }
+    // A mensagem foi tratada: sem isto ela ficava "não processada" para sempre e disparava o alerta crítico
+    // "Mensagens recebidas não estão sendo processadas" (37 avisos falsos entre 09 e 12/12/2026).
+    await sb.from("inbound_messages")
+      .update({ processed_at: new Date().toISOString(), ignored_reason: UNLINKED_IGNORED_REASON })
+      .eq("id", inbound_message_id).then(() => {}, () => {});
+    if (noticeQueued) triggerDispatcher();
+    return json({ ok: true, unlinked: true, notice: noticeQueued ? "queued" : "already_sent" });
   }
 
   const conversationId = await ensureConversation(sb, { user_id: link.user_id as string, phone_e164: evt.from_phone });
