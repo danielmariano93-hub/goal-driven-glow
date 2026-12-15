@@ -329,6 +329,7 @@ Deno.serve(async (req) => {
     received_at: classified.received_at,
     media: classified.media,
     quoted: classified.quoted,
+    chat_id: classified.chat_id,
   };
 
   const raw_hash = await sha256Hex(raw);
@@ -800,10 +801,10 @@ Deno.serve(async (req) => {
     // roda, e um aviso curto se a consulta passar de alguns segundos. Ambos são
     // best-effort e nunca afetam a resposta.
     let settled = false;
-    sendTypingPresence(evt.from_phone, "start").catch(() => {});
+    sendTypingPresence(evt.from_phone, "start", evt.chat_id).catch(() => {});
     const typingTimer = setInterval(() => {
       if (settled) return;
-      sendTypingPresence(evt.from_phone, "start").catch(() => {});
+      sendTypingPresence(evt.from_phone, "start", evt.chat_id).catch(() => {});
     }, 8_000);
     // Aviso calibrado pela latência real do usuário e pelo que está em curso.
     // Conversa casual ("o que você é?", "bom dia", "obrigado") NÃO recebe aviso:
@@ -841,7 +842,7 @@ Deno.serve(async (req) => {
       settled = true;
       clearInterval(typingTimer);
       if (noticeTimer) clearTimeout(noticeTimer);
-      sendTypingPresence(evt.from_phone, "stop").catch(() => {});
+      sendTypingPresence(evt.from_phone, "stop", evt.chat_id).catch(() => {});
     };
     try {
       // "topo" / "detalhes" em resposta à previsão do fim de semana: resposta
