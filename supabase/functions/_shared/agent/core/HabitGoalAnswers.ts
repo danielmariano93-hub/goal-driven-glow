@@ -18,7 +18,7 @@ export function formatGoalMonthResult(result: any): string | null {
     ? `🎯 Em ${name}, você cumpriu *${result.met} de ${result.total}* metas e economizou *${BRL.format(savings)}* frente à sua referência.`
     : `🎯 Em ${name}, você cumpriu *${result.met} de ${result.total}* metas.`;
   const lines = goals.map((g: any) => g.met
-    ? `• *${g.name}*: ${BRL.format(Number(g.actual))} de ${BRL.format(Number(g.limit))}${Number(g.savings) > 0 ? ` (economia de ${BRL.format(Number(g.savings))})` : ""}`
+    ? `• *${g.name}*: ${BRL.format(Number(g.actual))} de ${BRL.format(Number(g.limit))}${Number(g.savings) > 0 ? ` (economia de ${BRL.format(Number(g.savings))} frente à referência)` : ""}`
     : `• *${g.name}*: ${BRL.format(Number(g.actual))} de ${BRL.format(Number(g.limit))}, ${BRL.format(Number(g.actual) - Number(g.limit))} acima`);
   return [head, "", ...lines].join("\n");
 }

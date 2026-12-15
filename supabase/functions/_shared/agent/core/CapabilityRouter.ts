@@ -324,8 +324,14 @@ export function goalClosedMonthFromText(
 ): string | null {
   const t = normalized;
   if (!/\bmetas?\b/.test(t)) return null;
-  if (/\b(cria\w*|criar|cadastr\w+|defin\w+|quero (ter|criar|uma)|nova meta|como (faco|chego|consigo)|plano|estrategia|apag\w+|exclu\w+|remov\w+|ajust\w+|preciso|devo|tenho que|vou|quero|posso|da pra|consigo)\b/.test(t)) return null;
-  if (!/\b(economi\w+|fech\w+|bati|batemos|cumpri\w*|resultado|como (foram|ficaram|foi|ficou|terminaram|terminou)|sobrou|atingi\w*|consegui\w*|estourei|passei)\b/.test(t)) return null;
+  if (/\b(cria\w*|criar|cadastr\w+|defin\w+|quero (ter|criar|uma)|nova meta|como (faco|chego|consigo)|plano|estrategia|apag\w+|exclu\w+|remov\w+|ajust\w+|preciso|devo|tenho que|vou|quero|posso|da pra|consigo|tentando|tento|tentar)\b/.test(t)) return null;
+  // "me diz o total gasto em novembro, tô tentando fechar a meta": a pergunta é o TOTAL GASTO; a meta é contexto
+  // (bateria de 15/12/2026, Q16). Só vira fechamento de metas quando a economia/resultado das metas é o pedido.
+  const asksSpendingTotal = /\b(total (gasto|dos gastos|de gastos|que gastei)|quanto (eu )?gastei|meus gastos|gastos? totais?)\b/.test(t);
+  // Radical de "economia/economizei" tolerante a erro de digitação ("economziei", "econmizei"; U03).
+  const economyStem = /\becon?o?m[a-z]*\b/;
+  if (asksSpendingTotal && !economyStem.test(t)) return null;
+  if (!economyStem.test(t) && !/\b(fech\w+|bati|batemos|cumpri\w*|resultado|como (foram|ficaram|foi|ficou|terminaram|terminou)|sobrou|atingi\w*|consegui\w*|estourei|passei)\b/.test(t)) return null;
   const [y, m] = today.slice(0, 7).split("-").map(Number);
   const iso = (yy: number, mm: number) => `${yy}-${String(mm).padStart(2, "0")}`;
   if (/\b(mes passado|mes anterior|ultimo mes)\b/.test(t)) return m === 1 ? iso(y - 1, 12) : iso(y, m - 1);
