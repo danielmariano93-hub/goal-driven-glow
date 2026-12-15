@@ -246,6 +246,54 @@ export function windowContradictsText(window: { from: string; to: string }, text
   return !named.some((m) => touched.has(m));
 }
 
+const RELATIVE_YEAR = /\bano(?:s)?\s+(?:passado|retrasado|anterior|atras)\b|\b(?:ultimo|penultimo)\s+ano\b/;
+
+/** Anos que a pessoa escreveu: "2025", "15/11/25", "15/11/2025". */
+export function yearsWrittenIn(text: string | null | undefined): number[] {
+  const t = fold(String(text ?? ""));
+  const years = new Set<number>();
+  for (const m of t.matchAll(/\b(19\d{2}|20\d{2})\b/g)) years.add(Number(m[1]));
+  for (const m of t.matchAll(/\b\d{1,2}\/\d{1,2}\/(\d{2})\b/g)) years.add(2000 + Number(m[1]));
+  return [...years];
+}
+
+/** Ano que o código assume para um mês sem ano: este ano, ou o anterior se o mês ainda não chegou. */
+function inferredYear(month: number, todayIso: string): number {
+  const [ty, tm] = todayIso.split("-").map(Number);
+  return month > tm ? ty - 1 : ty;
+}
+
+/**
+ * Trava de ano: o modelo só pode escrever um ano que a pessoa disse (ou o que o código já assumiria).
+ * "de 01/11 a 15/11" não tem ano; se o modelo devolveu 2024, a janela está errada e é descartada.
+ */
+export function windowYearUnsupportedByText(
+  window: { from: string; to: string },
+  text: string | null | undefined,
+  todayIso: string,
+): boolean {
+  if (RELATIVE_YEAR.test(fold(String(text ?? "")))) return false;
+  const written = new Set(yearsWrittenIn(text));
+  return [window.from, window.to].some((iso) => {
+    const y = Number(iso.slice(0, 4));
+    return !written.has(y) && y !== inferredYear(Number(iso.slice(5, 7)), todayIso);
+  });
+}
+
+/** Aplica a trava de ano só onde o modelo pode escrever o ano (datas literais ou campo `year`). */
+export function specYearUnsupportedByText(spec: TimeSpec | null | undefined, text: string | null | undefined, todayIso: string): boolean {
+  if (!spec) return false;
+  if (spec.kind === "explicit_range") {
+    if (!validIso(spec.from) || !validIso(spec.to)) return false;
+    return windowYearUnsupportedByText({ from: spec.from, to: spec.to }, text, todayIso);
+  }
+  if ((spec.kind === "named_month" || spec.kind === "day_range" || spec.kind === "since_day") && int(spec.year) != null && int(spec.month) != null) {
+    const iso = `${spec.year}-${pad(Number(spec.month))}-01`;
+    return windowYearUnsupportedByText({ from: iso, to: iso }, text, todayIso);
+  }
+  return false;
+}
+
 /** Conveniência: usa o relógio civil de São Paulo. */
 export function resolveTimeSpecAt(spec: TimeSpec | null | undefined, now: Date = new Date()): ResolvedPeriod | null {
   return resolveTimeSpec(spec, localToday(null, now));

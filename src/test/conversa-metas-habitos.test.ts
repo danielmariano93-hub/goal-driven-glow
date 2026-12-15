@@ -26,7 +26,7 @@ describe("incidente 02/12 — economia de novembro com as metas", () => {
       ],
     })!;
     expect(text).toMatch(/Em novembro, você cumpriu \*4 de 4\* metas e economizou \*R\$\s?1\.984,77\* frente à sua referência/);
-    expect(text).toMatch(/\n\n• \*Transporte\*: R\$\s?907,61 de R\$\s?958,61 \(economia de R\$\s?690,07\)\n• \*Alimentação\*/);
+    expect(text).toMatch(/\n\n• \*Transporte\*: R\$\s?907,61 de R\$\s?958,61 \(economia de R\$\s?690,07 frente à referência\)\n• \*Alimentação\*/);
   });
   it("mês ainda aberto não inventa fechamento", () => {
     expect(formatGoalMonthResult({ engine: "get_goal_month_result", month: "2026-12", closed: false })).toMatch(/ainda não fechou/);
@@ -73,6 +73,21 @@ describe("simulação 02/12 — economia das metas pelo texto, sem depender do m
       "quanto economizei em novembro?", "como estão minhas metas?", "quero bater a meta de novembro"]) {
       expect(goalClosedMonthFromText(norm(q), today), q).toBeNull();
     }
+  });
+  it("bateria de 15/12: erro de digitação ainda pede o fechamento; total gasto com a meta só como contexto não", () => {
+    const dec15 = "2026-12-15";
+    expect(goalClosedMonthFromText(norm("quatno eu economziei em novembro com as metas?"), dec15)).toBe("2026-11");
+    expect(goalClosedMonthFromText(norm("quanto econmizei em novembro com as metas?"), dec15)).toBe("2026-11");
+    for (const q of [
+      "me diz o total gasto em novembro, tô tentando fechar a meta e pagar duas dívidas",
+      "me diz o total gasto em novembro tô tentando fechar a meta e pagar duas dívidas",
+      "quanto gastei em novembro? quero ver se fechei a meta",
+      "qual o total de gastos de novembro, pensando nas metas",
+    ]) {
+      expect(goalClosedMonthFromText(norm(q), dec15), q).toBeNull();
+    }
+    // Perguntar a economia das metas continua indo para o fechamento, mesmo citando gastos.
+    expect(goalClosedMonthFromText(norm("quanto economizei com as metas em novembro, olhando meus gastos?"), dec15)).toBe("2026-11");
   });
   it("vai para a leitura canônica get_goal_month_result com o mês", () => {
     const q = "quanto eu economizei no mês passado com as metas?"; // relativo: não depende do mês em que o teste roda
