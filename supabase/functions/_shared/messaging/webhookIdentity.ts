@@ -7,18 +7,29 @@
 // comparação é semântica e os concerns ficam separados:
 //   routeValid  → mesma origem + mesmo pathname (trailing slash irrelevante);
 //   authValid   → segredo presente via `?t=` OU header `X-Webhook-Secret`;
-//   eventsValid → todos os eventos obrigatórios registrados.
+//   eventsValid → todos os eventos obrigatórios registrados;
+//   regionValid → quando a URL esperada fixa a região (`forceFunctionRegion`),
+//                 a registrada fixa a mesma. Sem isso o webhook roda longe do
+//                 banco e cada consulta cruza o continente (ver functionRegion.ts).
 // Nunca retorna URL, token ou segredo.
 
 export const REQUIRED_WEBHOOK_EVENTS = ["message", "message.any", "message.ack", "session.status"];
 
-export type WebhookIdentity = { routeValid: boolean; authValid: boolean; eventsValid: boolean };
+export type WebhookIdentity = { routeValid: boolean; authValid: boolean; eventsValid: boolean; regionValid: boolean };
 
 export type WebhookHook = {
   url?: string;
   events?: string[];
   customHeaders?: Array<{ name?: string; value?: string }>;
 };
+
+function regionParam(raw: string): string | null {
+  try {
+    return new URL(raw).searchParams.get("forceFunctionRegion");
+  } catch {
+    return null;
+  }
+}
 
 function canonicalRoute(raw: string): { origin: string; path: string } | null {
   try {
@@ -57,9 +68,11 @@ export function compareWebhookIdentity(
   );
 
   const events = hook?.events ?? [];
+  const wantedRegion = regionParam(expectedBaseUrl);
   return {
     routeValid,
     authValid: tokenOk || headerOk,
     eventsValid: REQUIRED_WEBHOOK_EVENTS.every((e) => events.includes(e)),
+    regionValid: !wantedRegion || regionParam(hook?.url ?? "") === wantedRegion,
   };
 }

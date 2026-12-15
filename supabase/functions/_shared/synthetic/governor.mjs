@@ -47,8 +47,18 @@ export function createGovernor({
 
 /** O turno rodou em caminho de contingência ou o provedor falhou? (sinal de degradação, não de erro do Nino) */
 export function isDegraded(turn) {
-  const model = String(turn?.run?.model ?? "");
-  if (/^v3-fallback|provider_recover/.test(model)) return true;
+  return usedBackupModel(turn) || isProviderFailure(turn);
+}
+
+/** O modelo principal recusou o formato e o revisor, já em curso, respondeu no lugar: a pessoa recebe a resposta
+ *  normal, sem espera extra. Não é pressão no provedor, então não deve frear a bateria. */
+export function usedBackupModel(turn) {
+  return /^v3-fallback/.test(String(turn?.run?.model ?? ""));
+}
+
+/** Falha de verdade: limite/erro do provedor ou a resposta técnica de contingência. Só isso pede pausa. */
+export function isProviderFailure(turn) {
+  if (/provider_recover/.test(String(turn?.run?.model ?? ""))) return true;
   if (turn?.status === 429 || turn?.status >= 500) return true;
   return /não consegui processar isso com segurança agora/i.test(String(turn?.reply ?? ""));
 }

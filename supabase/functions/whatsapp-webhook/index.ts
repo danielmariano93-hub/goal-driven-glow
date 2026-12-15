@@ -45,6 +45,7 @@ import { handleWeekendReply } from "../_shared/proactive/weekendCommitments.ts";
 import { handleHabitReply } from "../_shared/habits/whatsappReply.ts";
 import { handleSummaryReply } from "../_shared/summaries/whatsappReply.ts";
 import { recordAction, recordInteraction } from "../_shared/proactive/engagement.ts";
+import { functionRegionFromEnv, functionRegionHeaders } from "../_shared/messaging/functionRegion.ts";
 
 // deno-lint-ignore no-explicit-any
 declare const EdgeRuntime: any;
@@ -149,6 +150,8 @@ function triggerDispatcher(): void {
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${SERVICE_ROLE}`,
+        // O envio faz várias consultas ao banco: roda em São Paulo, perto dele.
+        ...functionRegionHeaders(functionRegionFromEnv(Deno.env.get("NINO_FUNCTION_REGION"))),
       },
       body: "{}",
     }).catch(() => { /* dispatcher will retry via cron */ });

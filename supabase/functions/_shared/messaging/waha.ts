@@ -93,6 +93,8 @@ export type WahaValidationReport = {
     matches_url: boolean;
     has_secret_header: boolean;
     events_ok: boolean;
+    /** Webhook fixado na região do banco quando a URL esperada pede isso. */
+    region_ok?: boolean;
     code: "ok" | "webhook_missing" | "webhook_mismatch" | "unreachable" | "unauthorized" | "not_configured" | "status_error";
   };
 };
@@ -187,13 +189,14 @@ export async function validateWahaCredentials(expectedWebhookUrl: string): Promi
     const identities = hooks.map((h) => ({ hook: h, id: compareWebhookIdentity(h, expectedWebhookUrl, WAHA_WEBHOOK_SECRET) }));
     const onRoute = identities.filter((x) => x.id.routeValid);
     const best = onRoute.find((x) => x.id.authValid && x.id.eventsValid) ?? onRoute[0] ?? null;
-    const id = best?.id ?? { routeValid: false, authValid: false, eventsValid: false };
+    const id = best?.id ?? { routeValid: false, authValid: false, eventsValid: false, regionValid: false };
     webhook = {
       configured: hooks.length > 0,
       matches_url: id.routeValid,
       has_secret_header: id.authValid,
       events_ok: id.eventsValid,
-      code: id.routeValid && id.authValid && id.eventsValid ? "ok" : "webhook_mismatch",
+      region_ok: id.regionValid,
+      code: id.routeValid && id.authValid && id.eventsValid && id.regionValid ? "ok" : "webhook_mismatch",
     };
 
   }
