@@ -3,7 +3,7 @@ import { Loader2, Play, Square } from "lucide-react";
 import { JOB_LABEL, jobProgress, scheduleSentence, useCancelRun, useEnqueueRun, useSaveSyntheticSettings, useSyntheticState, type ScheduleKind } from "@/lib/admin/qualidade";
 
 const DAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-const CAPS: Array<[number, string]> = [[200_000, "200 mil (bem econômico)"], [400_000, "400 mil"], [800_000, "800 mil (padrão)"], [1_500_000, "1,5 milhão"], [3_000_000, "3 milhões"]];
+const CAPS: Array<[number, string]> = [[200_000, "200 mil (bem econômico)"], [400_000, "400 mil"], [800_000, "800 mil (cobre ~55 conversas)"], [1_500_000, "1,5 milhão"], [2_000_000, "2 milhões (padrão: cobre as 120)"], [3_000_000, "3 milhões"]];
 
 /** Botão "Rodar agora", andamento da rodada em curso e rodada automática com intervalo ajustável. */
 export function SyntheticRunPanel() {
@@ -21,7 +21,7 @@ export function SyntheticRunPanel() {
   const [dow, setDow] = useState(0);
   const [hour, setHour] = useState(3);
   const [sample, setSample] = useState(120);
-  const [cap, setCap] = useState(800_000);
+  const [cap, setCap] = useState(2_000_000);
   const [reportAuto, setReportAuto] = useState(true);
   const [reportNow, setReportNow] = useState(true);
   useEffect(() => {
@@ -29,7 +29,7 @@ export function SyntheticRunPanel() {
     const c = s.settings;
     setAutoOn(c.enabled); setHours(c.every_hours);
     setKind(c.schedule_kind ?? "interval"); setDow(c.schedule_dow ?? 0); setHour(c.schedule_hour ?? 3);
-    setSample(c.sample_size ?? 120); setCap(c.token_cap ?? 800_000); setReportAuto(c.report_whatsapp ?? true);
+    setSample(c.sample_size ?? 120); setCap(c.token_cap ?? 2_000_000); setReportAuto(c.report_whatsapp ?? true);
   }, [s?.settings]);
 
   if (stateQ.isError) {
