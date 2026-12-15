@@ -56,6 +56,10 @@ export type ClassifiedInbound =
       media?: MediaHint;
       /** Mensagem citada (reply) — contexto conversacional, nunca conteúdo bruto no prompt. */
       quoted?: { message_id: string | null; body: string | null };
+      /** Conversa como o WhatsApp a endereça (`<id>@lid` quando a pessoa chega por @lid).
+       *  Usado só para presença ("digitando..."): o WhatsApp mostra o indicador na
+       *  conversa endereçada, e no modo @lid o telefone@c.us pode não aparecer. */
+      chat_id?: string;
     }
   | {
       ok: false;
@@ -476,5 +480,6 @@ export function classifyInbound(
     received_at,
     media,
     quoted: resolveQuoted(pl),
+    chat_id: extractSenderLid(p) ?? undefined,
   };
 }

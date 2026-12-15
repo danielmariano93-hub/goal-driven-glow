@@ -274,18 +274,45 @@ function buildSessionConfig(webhookUrl: string) {
 
 /** Best-effort "digitando..." presence. Never throws: presence is cosmetic and
  *  must never block or fail an agent turn. */
-export async function sendTypingPresence(to: string, state: "start" | "stop"): Promise<void> {
+/** Conversas para onde mandar o "digitando...", na ordem de tentativa.
+ *  Primeiro a conversa como o WhatsApp a endereçou (`@lid`), que é o formato
+ *  que o WAHA documenta para presença; depois o telefone@c.us como reserva. */
+export function typingChatIds(to: string, chatId?: string | null): string[] {
+  const out: string[] = [];
+  if (typeof chatId === "string" && /^\d{5,25}@lid$/.test(chatId)) out.push(chatId);
+  const e164 = normalizeBrPhone(to);
+  if (e164) out.push(e164.replace(/^\+/, "") + "@c.us");
+  return out;
+}
+
+export async function sendTypingPresence(
+  to: string,
+  state: "start" | "stop",
+  chatId?: string | null,
+): Promise<void> {
   try {
     if (!WAHA_API_URL || !WAHA_API_KEY) return;
-    const e164 = normalizeBrPhone(to);
-    if (!e164) return;
-    const chatId = e164.replace(/^\+/, "") + "@c.us";
-    await safeFetch(`${WAHA_API_URL}/api/${state === "start" ? "startTyping" : "stopTyping"}`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ session: WAHA_SESSION, chatId }),
-    });
-  } catch { /* presence is best-effort */ }
+    const targets = typingChatIds(to, chatId);
+    for (let i = 0; i < targets.length; i++) {
+      const res = await safeFetch(`${WAHA_API_URL}/api/${state === "start" ? "startTyping" : "stopTyping"}`, {
+        method: "POST", headers: headers(),
+        body: JSON.stringify({ session: WAHA_SESSION, chatId: targets[i] }),
+      }, 5_000);
+      if (res.ok) {
+        await res.body?.cancel().catch(() => {});
+        return;
+      }
+      // Antes a falha era engolida em silêncio. Agora fica registrada (sem
+      // telefone nem segredo) e tentamos o próximo formato de conversa.
+      console.warn(JSON.stringify({
+        event: "typing_presence_failed", state, status: res.status,
+        target: targets[i].endsWith("@lid") ? "lid" : "c.us",
+      }));
+      await res.body?.cancel().catch(() => {});
+    }
+  } catch (e) {
+    console.warn(JSON.stringify({ event: "typing_presence_error", state, error: String((e as Error)?.name ?? e).slice(0, 60) }));
+  }
 }
 
 /** Direct text send used for instant acknowledgements. Bypasses the outbound
