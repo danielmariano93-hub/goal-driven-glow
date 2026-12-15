@@ -10,12 +10,17 @@ import {
 } from "../_shared/messaging/waha.ts";
 import { maskPhone, normalizeBrPhone } from "../_shared/messaging/types.ts";
 import { assertPublicHttpsUrl } from "../_shared/security/ssrf.ts";
+import { functionRegionFromEnv, withFunctionRegion } from "../_shared/messaging/functionRegion.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
+// Webhook roda na região do banco (São Paulo): ver _shared/messaging/functionRegion.ts.
 function webhookUrl() {
-  return `${SUPABASE_URL}/functions/v1/whatsapp-webhook`;
+  return withFunctionRegion(
+    `${SUPABASE_URL}/functions/v1/whatsapp-webhook`,
+    functionRegionFromEnv(Deno.env.get("NINO_FUNCTION_REGION")),
+  );
 }
 
 // Map raw WAHA session status codes to product-facing status codes.

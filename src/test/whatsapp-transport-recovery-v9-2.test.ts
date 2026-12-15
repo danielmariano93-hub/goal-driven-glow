@@ -43,7 +43,7 @@ describe("Barrel integrity — agent core", () => {
 describe("Canonical webhook identity", () => {
   it("URL com ?t=SECRET é a MESMA rota da base e autentica", () => {
     const id = compareWebhookIdentity(hook(`${BASE}?t=${SECRET}`), BASE, SECRET);
-    expect(id).toEqual({ routeValid: true, authValid: true, eventsValid: true });
+    expect(id).toEqual({ routeValid: true, authValid: true, eventsValid: true, regionValid: true });
   });
 
   it("trailing slash não gera mismatch", () => {

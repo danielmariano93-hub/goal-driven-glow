@@ -9,6 +9,7 @@ import { fetchWahaAck } from "../_shared/messaging/wahaAck.ts";
 import { getProvider, getWahaAccess, loadWahaConfig, validateWahaCredentials } from "../_shared/messaging/waha.ts";
 import { classifyRepairOutcome, decideSelfHeal } from "../_shared/messaging/webhookSelfHeal.ts";
 import { safeEqual } from "../_shared/security/secrets.ts";
+import { functionRegionFromEnv, withFunctionRegion } from "../_shared/messaging/functionRegion.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -122,7 +123,12 @@ Deno.serve(async (req) => {
 
   await loadWahaConfig(supabase).catch(() => {});
   const provider = getProvider();
-  const expectedWebhookUrl = `${SUPABASE_URL}/functions/v1/whatsapp-webhook`;
+  // Região do banco fixada na URL: um webhook antigo, sem a região, conta como
+  // divergente e o autorreparo abaixo o re-sincroniza (uma vez, com cooldown).
+  const expectedWebhookUrl = withFunctionRegion(
+    `${SUPABASE_URL}/functions/v1/whatsapp-webhook`,
+    functionRegionFromEnv(Deno.env.get("NINO_FUNCTION_REGION")),
+  );
   let webhookRepair = "not_needed";
   let webhookHealthy = false;
   try {

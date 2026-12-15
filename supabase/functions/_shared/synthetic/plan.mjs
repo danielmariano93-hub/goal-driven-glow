@@ -6,7 +6,7 @@ import { PERSONAS, buildSpec, buildTruth, knownValues, ymd, MONTH_NAMES } from "
 import { SCENARIOS } from "./scenarios.mjs";
 import { STYLES, applyStyle } from "./styles.mjs";
 import { scoreScenario } from "./score.mjs";
-import { isDegraded } from "./governor.mjs";
+import { isProviderFailure, usedBackupModel } from "./governor.mjs";
 
 export const hash = (s) => { let h = 7; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 
@@ -125,7 +125,10 @@ export async function executeConversation({ desc, ref, io, gov }) {
   const conv = await io.newConversation(desc.persona_id);
   if (!conv?.conversation_id) return { ...base, verdict: "INFRA", why: `não abriu conversa: ${conv?.error ?? "sem detalhe"}`, layers: {}, turns: [], replies: [] };
   const sent = [], replies = [], toolCalls = [];
-  let prev = "", degradedTurns = 0, tokens = 0, varied = false;
+  // `latency_ms` = tempo que o Nino levou para responder (soma dos turnos). Fica de fora o que é da própria bateria:
+  // abrir a conversa, a paráfrase por IA, a espera do regulador de vazão e a limpeza. Antes tudo isso entrava e
+  // uma conversa de 3,6 s de Nino aparecia como 44 s.
+  let prev = "", degradedTurns = 0, backupTurns = 0, ninoMs = 0, tokens = 0, varied = false;
   for (const turn of sc.turns(c.ctx)) {
     const item = typeof turn === "string" ? { text: turn, style: true } : { ...turn, style: false };
     if (item.ifReply && !item.ifReply.test(prev)) continue;
@@ -135,11 +138,14 @@ export async function executeConversation({ desc, ref, io, gov }) {
       if (v && preservesFacts(item.text, v)) { text = v; varied = true; }
     }
     await gov?.acquire();
+    const turnStart = Date.now();
     const r = await io.turn(desc.persona_id, conv, text);
-    const degraded = isDegraded(r);
+    ninoMs += Date.now() - turnStart;
+    const degraded = isProviderFailure(r);
     tokens += Number(r.run?.tokens_in ?? 0) + Number(r.run?.tokens_out ?? 0);
     gov?.release({ tokens: Number(r.run?.tokens_in ?? 0) + Number(r.run?.tokens_out ?? 0), degraded });
     if (degraded) degradedTurns++;
+    else if (usedBackupModel(r)) backupTurns++;
     sent.push(text);
     prev = String(r.reply ?? r.error ?? r.raw ?? "");
     replies.push(prev);
@@ -148,5 +154,5 @@ export async function executeConversation({ desc, ref, io, gov }) {
   const txs = await io.txs(desc.persona_id, conv.since);
   await io.cleanup(desc.persona_id, conv.since);
   const res = scoreScenario({ expect: sc.expect(c.ctx), replies, state: { txs }, truth: c.truth, level: sc.level, today: ymd(ref), known: c.known, asked: sent, tool_calls: toolCalls });
-  return { ...base, ...res, layers: { ...res.layers, ...(degradedTurns ? { provedor: "degradado" } : {}), ...(varied ? { variacao: "ia" } : {}) }, state: txs, turns: sent, replies, latency_ms: Date.now() - t0, tokens, degraded: degradedTurns };
+  return { ...base, ...res, layers: { ...res.layers, ...(degradedTurns ? { provedor: "degradado" } : {}), ...(backupTurns ? { ia: "reserva" } : {}), ...(varied ? { variacao: "ia" } : {}) }, state: txs, turns: sent, replies, latency_ms: ninoMs, wall_ms: Date.now() - t0, tokens, degraded: degradedTurns, backup: backupTurns };
 }
