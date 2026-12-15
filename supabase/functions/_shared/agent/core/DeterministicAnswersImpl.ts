@@ -42,6 +42,33 @@ export function formatFinancialSnapshot(s: any): string {
   return lines.join("\n");
 }
 
+/** Uma meta de gasto em andamento: quanto já foi, para onde o ritmo leva e, se preciso, quanto por dia segura o limite. */
+function categoryInProgressLine(item: any): string {
+  const achieved = Number(item.achieved ?? 0);
+  const target = Number(item.target ?? 0);
+  const used = target > 0 ? Math.round(achieved / target * 100) : 0;
+  const head = `• *${item.name}*: ${money(achieved)} de ${money(target)} (${used}%)`;
+  const projected = Number(item.projected_final_spend ?? 0);
+  const overage = Number(item.projected_overage ?? 0);
+  const perDay = Number(item.daily_allowance);
+  const daily = Number.isFinite(perDay) && perDay > 0 ? ` Para segurar, gaste até ${money(perDay)} por dia.` : "";
+  switch (item.forecast) {
+    case "exceeded":
+      return `${head}. Já passou ${money(Math.max(0, achieved - target))} do limite.`;
+    case "at_limit":
+      return `${head}. Chegou ao limite.`;
+    case "at_risk":
+    case "attention":
+      return item.projection_reliable !== false && overage > 0
+        ? `${head}. No ritmo atual, fecha em ${money(projected)}, ${money(overage)} acima do limite.${daily}`
+        : `${head}. Está perto do limite.${daily}`;
+    default:
+      return item.projection_reliable !== false && projected > 0
+        ? `${head}. No ritmo atual, fecha em cerca de ${money(projected)}, dentro do limite.`
+        : `${head}. ${money(Math.max(0, target - achieved))} disponíveis.`;
+  }
+}
+
 export function formatGoalsOverview(result: any): string {
   const filter = result?.category_filter;
   if (filter?.applied) {
@@ -86,7 +113,21 @@ export function formatGoalsOverview(result: any): string {
     // Início do mês: o fechamento do mês anterior é o que de fato tem resultado.
     const cur = monthName(result.month);
     lines.push(`🎯 ${cur ? `${cur[0].toUpperCase()}${cur.slice(1)} acabou de começar.` : ""} Em ${monthName(prev.month)}, você cumpriu *${prev.met} de ${prev.total}* metas${Number(prev.savings_total) > 0 ? ` e economizou *${money(prev.savings_total)}* frente à sua referência` : ""}.`, "", "Neste mês, até agora:");
-  } else {
+  } else if (result.in_progress && Number(result.in_progress.spending_goals) > 0) {
+    // Meio do mês: tetos de gasto ainda não fecharam. Em vez de "100% de atingimento"
+    // (incidente de 15/12/2026), diz quanto falta do mês e para onde o ritmo leva.
+    const ip = result.in_progress;
+    const total = Number(ip.spending_goals);
+    const daysLeft = Number(result.month_progress?.days_left ?? 0);
+    const cur = monthName(result.month);
+    if (daysLeft > 0 && cur) lines.push(`🎯 Faltam *${daysLeft} dia${daysLeft === 1 ? "" : "s"}* para ${cur} acabar.`);
+    const fine = Number(ip.on_track);
+    const goalsWord = total === 1 ? "a meta de gasto" : `as ${total} metas de gasto`;
+    lines.push(fine === total
+      ? `No ritmo atual, ${total === 1 ? "sua meta de gasto deve fechar" : `${goalsWord} devem fechar`} dentro do limite.`
+      : `No ritmo atual, *${fine} de ${total}* metas de gasto devem fechar dentro do limite.`);
+    lines.push("");
+  } else if (result.overall_attainment_pct != null) {
     lines.push(`Visão geral das suas metas: ${PCT.format(Number(result.overall_attainment_pct ?? 0))}% de atingimento geral.`);
   }
   for (const item of personal.slice(0, 8)) {
@@ -97,6 +138,10 @@ export function formatGoalsOverview(result: any): string {
     lines.push(`• ${item.name}: ${money(item.achieved)} de ${money(item.target)} (${PCT.format(Number(item.attainment_pct ?? 0))}%). Falta ${money(item.remaining)}.`);
   }
   for (const item of categories.slice(0, 8)) {
+    if (item.period_open && item.forecast) {
+      lines.push(categoryInProgressLine(item));
+      continue;
+    }
     lines.push(Number(item.remaining) < 0
       ? `• Categoria ${item.name}: ${money(item.achieved)} usados de ${money(item.target)}; passou ${money(Math.abs(Number(item.remaining)))} do limite.`
       : `• Categoria ${item.name}: ${money(item.achieved)} usados de ${money(item.target)}; ${money(item.remaining)} disponíveis.`);

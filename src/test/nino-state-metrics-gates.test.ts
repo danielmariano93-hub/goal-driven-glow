@@ -65,6 +65,32 @@ describe("métricas de estado passam pelos gates com a evidência real", () => {
     expect(out.turn?.reply).toContain("Alimentação");
   });
 
+  it("metas no meio do mês (v4): andamento e projeção passam pelos gates", async () => {
+    const open = (name: string, achieved: number, target: number, projected: number, extra: Record<string, unknown> = {}) => ({
+      id: name, category_id: name, name, type: "category", status: "on_track", target, achieved,
+      remaining: Math.round((target - achieved) * 100) / 100, attainment_pct: null, used_pct: Math.round(achieved / target * 100),
+      period_open: true, forecast: "on_track", projection_reliable: true, projected_final_spend: projected, projected_overage: 0,
+      daily_allowance: 15.13, remaining_days: 16, period_end: "2026-12-31", elapsed_days: 15, total_days: 31, ...extra,
+    });
+    const v4 = {
+      formula_version: "goals_overview.v4", month: "2026-12", day_of_month: 15,
+      month_progress: { day_of_month: 15, days_in_month: 31, days_left: 16 },
+      items: [], shared_goals: [], previous_month: null,
+      category_goals: [
+        open("Alimentação", 272.71, 514.89, 480.2),
+        open("Lazer", 299.06, 1165.08, 1300, { status: "at_risk", forecast: "at_risk", projected_overage: 134.92, daily_allowance: 54.13 }),
+      ],
+      in_progress: { spending_goals: 2, on_track: 1, attention: 0, at_risk: 1, exceeded: 0 },
+      overall_attainment_pct: null,
+    };
+    const out = await run("goal_progress", v4);
+    expect(out.errors).toEqual([]);
+    expect(out.grounding?.ok).toBe(true);
+    expect(out.turn?.reply).toMatch(/Faltam \*16 dias\* para dezembro acabar/);
+    expect(out.turn?.reply).toMatch(/R\$\s?134,92 acima do limite/);
+    expect(out.turn?.reply).not.toMatch(/atingimento/);
+  });
+
   it("meta de UMA categoria: a engine aplica e confirma o filtro", async () => {
     const out = await run("goal_progress", goalsOfCategory, [{ field: "category", op: "eq", value: "Alimentação" }]);
     expect(out.errors).toEqual([]);

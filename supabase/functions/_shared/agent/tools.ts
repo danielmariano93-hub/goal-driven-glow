@@ -1434,6 +1434,17 @@ export async function get_weekday_spending_pattern(ctx: ToolContext, args: {
   }
 }
 
+/** Leitura da projeção de um teto de gasto em andamento, a partir do status do motor da meta. */
+export function categoryGoalForecast(status: string, actual: number, limit: number): "on_track" | "attention" | "at_risk" | "exceeded" | "at_limit" | "closed" | "paused" {
+  if (status === "completed_ok" || status === "completed_over") return "closed";
+  if (status === "paused" || status === "cancelled") return "paused";
+  if (status === "exceeded" || (limit > 0 && actual > limit + 0.009)) return "exceeded";
+  if (status === "limit_reached") return "at_limit";
+  if (status === "at_risk") return "at_risk";
+  if (status === "attention") return "attention";
+  return "on_track";
+}
+
 export async function get_goals_overview(ctx: ToolContext, args: { category?: string; goal?: string } = {}): Promise<ToolResult> {
   try {
     const month = todaySaoPaulo().slice(0, 7);
@@ -1491,6 +1502,16 @@ export async function get_goals_overview(ctx: ToolContext, args: { category?: st
       remaining_days: Number((goal as any).remaining_days ?? 0),
       period_end: (goal as any).period_end ?? null,
       daily_allowance: (goal as any).supports_daily_budget === false ? null : Number((goal as any).daily_allowance ?? 0),
+      // Andamento do período: o teto de gasto só "fecha" no fim do período. No meio do mês,
+      // estar abaixo do limite não é "100% de atingimento" (incidente de 15/12/2026); o que
+      // importa é a projeção do motor da meta para o fim do período.
+      period_open: !["completed_ok", "completed_over"].includes(String(goal.status ?? "")),
+      elapsed_days: Number((goal as any).elapsed_days ?? 0),
+      total_days: Number((goal as any).total_days ?? 0),
+      projected_final_spend: Math.round(Number((goal as any).projected_final_spend ?? goal.actual_spend ?? 0) * 100) / 100,
+      projected_overage: Math.round(Math.max(0, Number((goal as any).projected_overage ?? 0)) * 100) / 100,
+      projection_reliable: (goal as any).projection_method !== "insufficient_data",
+      forecast: categoryGoalForecast(String(goal.status ?? ""), Number(goal.actual_spend ?? 0), Number(goal.target_amount ?? 0)),
     }));
 
     const memberGoalIds = [...new Set(((memberRes.data ?? []) as any[]).map((m) => m.goal_id).filter(Boolean))];
@@ -1546,20 +1567,38 @@ export async function get_goals_overview(ctx: ToolContext, args: { category?: st
         })
         .catch(() => null)
       : null;
-    const scored = [...items.filter((item) => !item.target_pending), ...categoryItems];
+    // Só entra na média o que já tem resultado: metas de guardar (progresso real) e tetos de
+    // período encerrado. Teto em andamento vai para `in_progress`, com a projeção do motor.
+    const openCategories = categoryItems.filter((c) => c.period_open);
+    const scored = [...items.filter((item) => !item.target_pending), ...categoryItems.filter((c) => !c.period_open)];
+    const [yy, mm] = month.split("-").map(Number);
+    const daysInMonth = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+    const countOf = (f: string) => openCategories.filter((c) => c.forecast === f).length;
     return {
       ok: true,
       result: {
-        formula_version: "goals_overview.v3",
+        formula_version: "goals_overview.v4",
         month,
         day_of_month: dayOfMonth,
+        month_progress: { day_of_month: dayOfMonth, days_in_month: daysInMonth, days_left: Math.max(0, daysInMonth - dayOfMonth) },
         items,
-        category_goals: categoryItems,
+        // Teto em andamento não tem "% de atingimento": vale a projeção (`forecast`).
+        category_goals: categoryItems.map((c) => (c.period_open ? { ...c, attainment_pct: null } : c)),
         shared_goals: [...sharedById.values()],
         previous_month: previousMonth,
+        in_progress: openCategories.length
+          ? {
+            spending_goals: openCategories.length,
+            on_track: countOf("on_track"),
+            attention: countOf("attention"),
+            at_risk: countOf("at_risk"),
+            exceeded: countOf("exceeded") + countOf("at_limit"),
+            note: "Mês em andamento: tetos de gasto só fecham no fim do período. Não chame isso de atingimento; diga se o ritmo leva a fechar dentro do limite.",
+          }
+          : null,
         overall_attainment_pct: scored.length
           ? Math.round(scored.reduce((sum, item) => sum + Number(item.attainment_pct || 0), 0) / scored.length * 100) / 100
-          : 0,
+          : null,
       },
     };
   } catch (error) {
@@ -3295,7 +3334,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
   },
   {
     name: "get_goals_overview",
-    description: "Retorna uma visão consolidada e calculada das metas financeiras, de categoria, de doação e conjuntas do usuário, com alvo, realizado, restante e percentual de atingimento.",
+    description: "Retorna uma visão consolidada e calculada das metas financeiras, de categoria, de doação e conjuntas do usuário, com alvo, realizado e restante. Metas de guardar trazem percentual de atingimento; metas de gasto com o mês em andamento trazem a projeção para o fim do período (forecast), não atingimento.",
     parameters: {
       type: "object",
       properties: { category: { type: "string", description: "Opcional: nome de UMA categoria para ver só a meta dela (ex.: Alimentação)." } },
