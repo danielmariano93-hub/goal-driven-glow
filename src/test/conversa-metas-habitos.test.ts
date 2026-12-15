@@ -53,7 +53,7 @@ describe("incidente 02/12 — 'E objetivos?' no início do mês", () => {
   it("a ferramenta tira o alvo pendente da média e traz o mês anterior nos dias 1 a 5", () => {
     const src = readFileSync("supabase/functions/_shared/agent/tools.ts", "utf8");
     expect(src).toMatch(/const targetPending = goal\.kind === "donation" && goal\.donation_mode === "income_percent" && scopedIncome <= 0/);
-    expect(src).toMatch(/const scored = \[\.\.\.items\.filter\(\(item\) => !item\.target_pending\), \.\.\.categoryItems\]/);
+    expect(src).toMatch(/const scored = \[\.\.\.items\.filter\(\(item\) => !item\.target_pending\), \.\.\.categoryItems\.filter\(\(c\) => !c\.period_open\)\]/);
     expect(src).toMatch(/dayOfMonth <= 5 && categoryItems\.length/);
   });
 });

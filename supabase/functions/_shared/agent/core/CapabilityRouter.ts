@@ -437,7 +437,9 @@ export function classifyCapability(
     };
   }
 
-  if (/\b(?:quais|liste|mostre|mostrar|mostra|resuma|resumir|como (?:estao|vao))\b.{0,40}\bmetas?\b|\bmetas?\b.{0,35}\b(?:cadastradas|minhas|progresso|atingimento|andamento)\b/.test(t)) {
+  // "como está minhas metas" (concordância informal, 15/12/2026) caía no modelo livre, que leu
+  // "100% de atingimento" no meio do mês. Verbo no singular só vale com "metas" no plural.
+  if (/\b(?:quais|liste|mostre|mostrar|mostra|resuma|resumir|como (?:estao|vao|andam))\b.{0,40}\bmetas?\b|\bcomo (?:esta|anda|vai)\b.{0,25}\bmetas\b|\bmetas?\b.{0,35}\b(?:cadastradas|minhas|progresso|atingimento|andamento)\b/.test(t)) {
     return {
       name: "goals_overview", execution: "deterministic", allowed_tools: ["get_goals_overview"],
       required_tool: "get_goals_overview", context: {}, reason: "canonical_goals_overview",

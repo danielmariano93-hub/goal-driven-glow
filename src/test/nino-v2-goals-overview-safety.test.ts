@@ -9,6 +9,11 @@ describe("V2 goals overview safety lane", () => {
     "Mostre minhas metas",
     "Me mostre minhas metas",
     "Como estão minhas metas?",
+    // Incidente de 15/12/2026: estas variações iam para a conversa livre.
+    "Nino, me diga também como está minhas metas",
+    "Como anda minhas metas?",
+    "E como estão as metas?",
+    "me fala como estão minhas metas agora",
   ])("emits the canonical executable goal_progress read: %s", (text) => {
     const turn = resolveNarrowDeterministicTurn(text);
     expect(turn).toMatchObject({
@@ -31,5 +36,7 @@ describe("V2 goals overview safety lane", () => {
 
   it("does not steal a scoped goal question that needs semantic interpretation", () => {
     expect(resolveNarrowDeterministicTurn("Como está minha meta de viagem?" )).toBeNull();
+    expect(resolveNarrowDeterministicTurn("Como estão minhas metas de viagem?")).toBeNull();
+    expect(resolveNarrowDeterministicTurn("como estão minhas metas em novembro?")).toBeNull();
   });
 });

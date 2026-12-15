@@ -36,6 +36,11 @@ const EXACT_READS = new Map<string, { canonical: string; metric: "balance" | "ne
   ["como estao minhas metas", { canonical: "Como estão minhas metas?", metric: "goal_progress" }],
 ]);
 
+// Variações fechadas de "como estão minhas metas" (com chamamento, "me diga", "também" e
+// concordância informal). Em 15/12/2026, "Nino, me diga também como está minhas metas" foi
+// para a conversa livre, que leu "100% de atingimento" no meio do mês.
+const GOALS_OVERVIEW_RX = /^(?:nino\s+)?(?:(?:me\s+)?(?:diga|diz|fala|fale|conta|conte|mostra|mostre)\s+)?(?:tambem\s+|ai\s+)?(?:e\s+)?como\s+(?:estao|esta|andam|anda|vao|vai)\s+(?:as\s+)?(?:minhas\s+)?metas(?:\s+(?:hoje|agora|ate agora))?$/;
+
 const MONTH_TOKEN = "janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro";
 const EXPLICIT_TARGET_RX = new RegExp(
   `\\b(?:em|de|no|na)\\s+(?:${MONTH_TOKEN}|este mes|esse mes|neste mes|mes atual|mes passado|mes anterior)\\b|\\b(?:hoje|ontem)\\b`,
@@ -351,7 +356,8 @@ export function resolveNarrowDeterministicTurn(
   const directExpense = directExpenseLookup(text, normalized);
   if (directExpense) return directExpense;
 
-  const exact = EXACT_READS.get(normalized);
+  const exact = EXACT_READS.get(normalized)
+    ?? (GOALS_OVERVIEW_RX.test(normalized) ? EXACT_READS.get("como estao minhas metas") : undefined);
   if (!exact) return null;
 
   return normalizeConversationTurnContract({
