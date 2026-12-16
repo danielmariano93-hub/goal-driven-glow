@@ -10,6 +10,7 @@
 // bound to the durable topic that produced it when that topic is known.
 
 import type { TurnReference } from "./ConversationTurnContract.ts";
+import { goalLabelsFromResult, isGoalReadTool } from "./GoalReference.ts";
 
 export const REFERENCE_TTL_MS = 30 * 60 * 1000;
 export const REFERENCE_MAX_TURNS = 5;
@@ -353,6 +354,8 @@ function analyticalContextFromCall(call: unknown): NonNullable<ReferenceObject["
 }
 
 export type CaptureReferenceOptions = {
+  /** `nino_goal_reference.v1`: ferramentas de meta publicam as metas exibidas ("essa meta"). */
+  include_goals?: boolean;
   topic_id?: string | null;
   run_id?: string | null;
   tool_call_ids?: string[];
@@ -372,9 +375,12 @@ export function captureReferenceObjects(
 
   for (const call of toolCalls ?? []) {
     if (call?.ok === false) continue;
-    const target = targetFromCall(call);
+    const goalCall = options.include_goals === true && isGoalReadTool(call?.tool_name);
+    const target = goalCall ? "goal" : targetFromCall(call);
     if (!target) continue;
-    const labels = labelsFromResult(String(call.tool_name ?? ""), call.result);
+    const labels = goalCall
+      ? goalLabelsFromResult(call.result)
+      : labelsFromResult(String(call.tool_name ?? ""), call.result);
     if (!labels.length) continue;
     const current = grouped.get(target) ?? { labels: [], tools: [], queryIds: [], contexts: [] };
     current.labels = uniqueLabels([...current.labels, ...labels]);

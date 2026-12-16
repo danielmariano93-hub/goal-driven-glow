@@ -57,6 +57,26 @@ export function namedGoalFrom(text: string): string | undefined {
   return name;
 }
 
+/**
+ * Nome candidato a meta citado no turno (`nino_goal_reference.v1`). Não prova
+ * que é meta: a ferramenta confere contra os dados e, se não for, responde o
+ * pedido geral. Ordem: meta do contrato > "meta de X" na frase > categoria em
+ * foco (resposta curta "Alimentação" à pergunta "qual meta?").
+ */
+export function goalCandidateFromContract(contract: ConversationTurnContract): string | undefined {
+  const goal = String(contract.focus?.goal ?? "").trim();
+  if (goal) return goal;
+  const named = namedGoalFrom(String(contract.canonical_request ?? ""));
+  if (named) return named;
+  const category = String(contract.focus?.category ?? "").trim();
+  return category || undefined;
+}
+
+export type AdvisoryBridgeOptions = {
+  /** `goal_reference_v1`: o próximo passo leva a meta citada até a ferramenta. */
+  goal_reference?: boolean;
+};
+
 function normalizedPeriod(contract: ConversationTurnContract): string {
   return String(contract.focus.period_expression ?? contract.focus.period_expressions?.[0] ?? "")
     .toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
@@ -85,6 +105,7 @@ function cap(
 
 export function resolveBrainAdvisory(
   contract: ConversationTurnContract,
+  options: AdvisoryBridgeOptions = {},
 ): AdvisoryBridgeResult | null {
   if (contract.mode !== "read" || contract.domain !== "advisory") return null;
   const kind = contract.advisory_kind ?? null;
@@ -103,10 +124,15 @@ export function resolveBrainAdvisory(
         ? cap("insights", "get_spending_highlights", "turn_contract:current_month_insight")
         : cap("insights", "get_daily_insights", "turn_contract:current_daily_insight", { limit: 3 });
     }
-    case "next_best_action":
+    case "next_best_action": {
+      // Sem o nome, o motor geral respondia sobre a primeira meta da lista
+      // (incidente de 15/12/2026). Com o nome, a ferramenta confere se é meta.
+      const goal = options.goal_reference ? goalCandidateFromContract(contract) : undefined;
       return cap("next_best_action", "get_next_best_action", "turn_contract:next_best_action", {
         ...(months ? { months } : {}),
+        ...(goal ? { goal } : {}),
       });
+    }
     case "goal_strategy":
       return cap("goal_strategy", "get_goal_strategy", "turn_contract:goal_strategy", {
         ...((contract.focus.goal || namedGoalFrom(raw)) ? { goal: contract.focus.goal || namedGoalFrom(raw) } : {}),

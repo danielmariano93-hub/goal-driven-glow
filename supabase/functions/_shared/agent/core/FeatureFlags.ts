@@ -60,7 +60,11 @@ export type FlagName =
   | "proactive_events_v1"
   | "home_feed_dedupe_v1"
   | "memory_v2"
-  | "investment_contribution_v1";
+  | "investment_contribution_v1"
+  // nino_goal_reference.v1 — referência única de meta (oferta guarda a meta; próximo passo confere a meta citada).
+  | "goal_reference_v1"
+  | "conversation_state_v1"
+  | "conversation_state_shadow_v1";
 
 const DEFAULTS: Record<FlagName, boolean> = {
   artifacts_v2_strict: false,
@@ -115,6 +119,9 @@ const DEFAULTS: Record<FlagName, boolean> = {
   home_feed_dedupe_v1: false,
   memory_v2: false,
   investment_contribution_v1: false,
+  goal_reference_v1: false,
+  conversation_state_v1: false,
+  conversation_state_shadow_v1: false,
 };
 
 const ROLLOUT_FLAGS = new Set<FlagName>([
@@ -148,6 +155,9 @@ const ROLLOUT_FLAGS = new Set<FlagName>([
   "home_feed_dedupe_v1",
   "memory_v2",
   "investment_contribution_v1",
+  "goal_reference_v1",
+  "conversation_state_v1",
+  "conversation_state_shadow_v1",
 ]);
 
 let cache: { at: number; map: Record<string, boolean> } | null = null;

@@ -83,6 +83,23 @@ import { buildFinancialReadContract } from "./FinancialReadContract.ts";
 import { compileFinancialReadFromTurn } from "./TurnContractFinancialAdapter.ts";
 import { verifyFinancialFulfillment } from "./ContractFulfillmentGate.ts";
 import { resolveGroundedComparisonFollowup } from "./GroundedComparisonFollowup.ts";
+import { goalNextStepContract, structuredContinuationContract } from "./StructuredContinuation.ts";
+import { activeGoalFromTurn } from "./GoalReference.ts";
+import {
+  askGoalQuestion,
+  catalogGoal,
+  dialogueTrace,
+  type DialogueGoal,
+  type DialogueResolution,
+  type DialogueState,
+  goalNextStepOfferText,
+  loadGoalCatalog,
+  nextDialogueState,
+  normalizeDialogueState,
+  offerGoalFromReply,
+  resolveDialogueTurn,
+  servedNextStepGoal,
+} from "./DialogueState.ts";
 import { applyImplicitPeriodToClarification, resolveImplicitPeriod } from "./ImplicitPeriodPolicy.ts";
 import { comparablePrevious } from "../../analytics/periodResolver.ts";
 import type { MemoryFact } from "./MemoryStore.ts";
@@ -215,7 +232,23 @@ function suggestionsAllowed(userContext: string | null | undefined): boolean {
     && !/sugest(?:ao|oes)[^\n]{0,20}=low/i.test(text);
 }
 
-function suggestionForSemantic(semantic: any): string | null {
+// `nino_dialogue_state.v1`: estado estruturado da conversa, por turno. "shadow" só
+// calcula e registra o que faria; "on" age. Sem nenhuma das chaves, nada muda.
+type DialogueTurn = {
+  mode: "shadow" | "on";
+  catalog: DialogueGoal[];
+  state: DialogueState;
+  resolution: DialogueResolution;
+};
+const DIALOGUE_TURNS = new WeakMap<HandleTurnInput, DialogueTurn>();
+
+async function dialogueStateMode(userId: string): Promise<"off" | "shadow" | "on"> {
+  if (await isEnabled("conversation_state_v1", userId).catch(() => false)) return "on";
+  if (await isEnabled("conversation_state_shadow_v1", userId).catch(() => false)) return "shadow";
+  return "off";
+}
+
+function suggestionForSemantic(semantic: any, goalName: string | null = null): string | null {
   if (!semantic || semantic.status !== "executable") return null;
   const q = semantic.ir_v2?.queries?.[0];
   if (!q) return null;
@@ -230,6 +263,8 @@ function suggestionForSemantic(semantic: any): string | null {
     return "Se quiser, eu comparo esse valor com o período anterior e mostro o que mais mudou.";
   }
   if (q.metric === "goal_progress") {
+    // Com o estado estruturado ligado, a oferta nasce da ação: sempre diz qual meta.
+    if (goalName) return goalNextStepOfferText(goalName);
     return "Se quiser, eu transformo esse progresso em um próximo passo objetivo para a meta.";
   }
   if (q.metric === "financial_health") {
@@ -349,7 +384,13 @@ async function finishV2(args: {
 
   let nextReferences = args.memory?.references ?? [];
   if (args.contract.act === "repair") nextReferences = invalidateReferences(nextReferences);
-  const capturedReferences = captureReferenceObjects(args.tool_calls ?? []);
+  // `nino_goal_reference.v1`: metas viram referência e a oferta de próximo passo guarda a meta.
+  const goalReference = await isEnabled("goal_reference_v1", args.input.user_id).catch(() => false);
+  const activeGoal = goalReference
+    ? activeGoalFromTurn({ focus_goal: args.contract.focus?.goal ?? null, tool_calls: args.tool_calls ?? [] })
+    : null;
+  const dialogue = DIALOGUE_TURNS.get(args.input) ?? null;
+  const capturedReferences = captureReferenceObjects(args.tool_calls ?? [], new Date(), { include_goals: goalReference });
   if (capturedReferences.length) {
     nextReferences = [...nextReferences, ...capturedReferences].slice(-8);
   }
@@ -393,6 +434,31 @@ async function finishV2(args: {
     }
   }
 
+  // `nino_dialogue_state.v1`: o próximo estado estruturado sai do que o turno de fato fez.
+  let nextDialogue: DialogueState | null = null;
+  if (dialogue) {
+    const now = new Date();
+    const turnGoalName = activeGoalFromTurn({ focus_goal: args.contract.focus?.goal ?? null, tool_calls: args.tool_calls ?? [] });
+    const offerGoal = detectContinuationOffer(body, now, { goal_reference: true, active_goal: turnGoalName });
+    nextDialogue = nextDialogueState({
+      prev: dialogue.state,
+      now,
+      resolution: dialogue.mode === "on" ? dialogue.resolution : null,
+      turn_goal: turnGoalName ? catalogGoal(turnGoalName, dialogue.catalog) : null,
+      served_next_step_goal: servedNextStepGoal(args.tool_calls ?? []),
+      // A meta da oferta vem do estado (meta do turno) ou da própria frase; sem nenhuma, a
+      // oferta fica guardada sem meta e o "sim" pergunta qual, em vez de escolher uma.
+      offer: offerGoal?.action_type === "goal_next_step" && String(offerGoal.requested_operation.subject ?? "").trim()
+        ? { goal: String(offerGoal.requested_operation.subject).trim() }
+        : offerGoalFromReply(body, dialogue.catalog),
+      reply: body,
+      reply_kind: args.reply_kind,
+      catalog: dialogue.catalog,
+      incidental: incidentalConversation,
+      topic_switch: args.contract.act === "topic_switch",
+    });
+  }
+
   if (args.session_id) {
     const inherit = args.contract.inherit_focus;
     const awaiting = args.contract.mode === "clarify"
@@ -424,12 +490,13 @@ async function finishV2(args: {
       awaiting: args.reply_kind === "question" && !awaiting
         ? { kind: "brain_clarification" as const, asked_at: new Date().toISOString() }
         : awaiting,
-      pending_conversation_action: detectContinuationOffer(body)
+      pending_conversation_action: detectContinuationOffer(body, new Date(), { goal_reference: goalReference, active_goal: activeGoal })
         ?? (incidentalConversation ? args.memory?.pending_conversation_action ?? null : null),
       conversation_summary: incidentalConversation
         ? args.memory?.conversation_summary ?? null
         : String(args.contract.canonical_request ?? args.input.text).slice(0, 500),
       references: nextReferences,
+      ...(nextDialogue ? { dialogue_state: nextDialogue } : {}),
     }).catch(() => null);
   }
 
@@ -439,7 +506,10 @@ async function finishV2(args: {
     started_at: args.started_at, tokens_in: args.tokens_in, tokens_out: args.tokens_out,
     llm_calls: args.llm_calls, llm_ms: args.llm_ms,
     model: args.model, provider: args.provider, path: args.path,
-    tools: args.tools, error: args.error, diagnostics: args.diagnostics,
+    tools: args.tools, error: args.error,
+    diagnostics: dialogue
+      ? { ...(args.diagnostics ?? {}), dialogue_state: { mode: dialogue.mode, ...dialogueTrace(dialogue.state, dialogue.resolution) } }
+      : args.diagnostics,
   });
 
   await learnFromTurn(args.sb, {
@@ -602,14 +672,54 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     ? withoutStaleScope({ ...rawMemory, references: advanceReferences(rawMemory.references ?? []) }, history)
     : rawMemory;
 
-  const continuation = resolveContinuation({
-    text: input.text,
-    action: memory?.pending_conversation_action ?? null,
-    hasPendingWrite: !!pending,
-  });
-  const brainText = continuation.continue && continuation.prompt ? continuation.prompt : input.text;
-  if (continuation.continue && session_id) {
+  // `nino_dialogue_state.v1`: resolve o que está aberto na conversa (oferta, pergunta,
+  // meta ativa) ANTES de qualquer interpretação. Em "shadow" só registra.
+  const dialogueMode = await dialogueStateMode(input.user_id);
+  let dialogue: DialogueTurn | null = null;
+  if (dialogueMode !== "off") {
+    const catalog = await loadGoalCatalog(sb, input.user_id).catch(() => [] as DialogueGoal[]);
+    const state = normalizeDialogueState(memory?.dialogue_state);
+    const resolution = resolveDialogueTurn({ text: input.text, state, catalog, hasPendingWrite: !!pending });
+    dialogue = { mode: dialogueMode, catalog, state, resolution };
+    DIALOGUE_TURNS.set(input, dialogue);
+  }
+  const dialogueContract = dialogue?.mode === "on" && dialogue.resolution.type === "execute"
+    ? goalNextStepContract(dialogue.resolution.action.goal.name)
+    : null;
+
+  const goalReferenceEnabled = dialogueMode === "on"
+    || await isEnabled("goal_reference_v1", input.user_id).catch(() => false);
+  const continuation = dialogueContract
+    ? { continue: false, prompt: null, action: null, reason: "dialogue_state" }
+    : resolveContinuation({
+      text: input.text,
+      action: memory?.pending_conversation_action ?? null,
+      hasPendingWrite: !!pending,
+    });
+  const brainText = dialogueContract?.canonical_request
+    ? String(dialogueContract.canonical_request)
+    : continuation.continue && continuation.prompt ? continuation.prompt : input.text;
+  if ((continuation.continue || dialogueContract) && session_id) {
     await saveConversationMemory(sb, session_id, { pending_conversation_action: null }).catch(() => null);
+  }
+
+  // Sem meta conhecida para um pedido de próximo passo, o Nino pergunta qual meta, com as
+  // metas reais da pessoa. A resposta de uma palavra completa o pedido no turno seguinte.
+  if (dialogue?.mode === "on" && dialogue.resolution.type === "ask_goal") {
+    const question = askGoalQuestion(dialogue.resolution.options);
+    const askContract = normalizeConversationTurnContract({
+      version: "conversation_turn_contract.v2", act: "new_request", mode: "clarify",
+      domain: "advisory", canonical_request: "Qual meta?", inherit_focus: false,
+      focus: { category: null, merchant: null, goal: null, period_expression: null, period_expressions: [] },
+      action: null, direct_reply: null, clarification_question: question,
+      resolution: { intent: "ambiguous", reference: "not_applicable", time: "not_applicable", entity: "ambiguous", action: "not_applicable" },
+      reference: null, advisory_kind: "goal_strategy",
+    }) ?? runtimeFailureContract(question);
+    return await finishV2({
+      sb, input, contract: askContract, reply: question, reply_kind: "question",
+      path: "deterministic_tool", started_at: started, tokens_in: 0, tokens_out: 0, session_id,
+      model: "deterministic:dialogue_state:ask_goal", memory,
+    });
   }
 
   const topicResolution = topicRepo
@@ -695,9 +805,16 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
   // Under `v3_first_authority_v1` the order follows the architecture contract:
   // V3 is the only language authority during healthy operation and the closed
   // compiler is consulted exclusively as provider-failure recovery below.
+  // `nino_goal_reference.v1`: aceite de "próximo passo para a meta" com a meta já no estado é
+  // um evento estruturado (contrato fechado). Executa direto sobre a meta guardada, sem
+  // reinterpretar a frase (incidente de 15/12/2026: "Faça isso" virou "qual meta?" e depois outra meta).
+  const structuredGoalContract = dialogueContract ?? (goalReferenceEnabled && continuation.continue
+    && continuation.action?.action_type === "goal_next_step"
+    ? structuredContinuationContract(continuation.action, memory)
+    : null);
   const groundedFollowupContract = v3AuthorityEnabled
-    ? (v3FirstEnabled ? null : compileDeterministicConversationTurn({ text: brainText, memory }))
-    : resolveGroundedComparisonFollowup(brainText, memory);
+    ? (structuredGoalContract ?? (v3FirstEnabled ? null : compileDeterministicConversationTurn({ text: brainText, memory })))
+    : (structuredGoalContract ?? resolveGroundedComparisonFollowup(brainText, memory));
   const narrowContract = v3AuthorityEnabled
     ? groundedFollowupContract
     : (groundedFollowupContract ?? resolveNarrowDeterministicTurn(brainText));
@@ -728,7 +845,11 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     ? {
       contract: narrowContract,
       telemetry: {
-        model: v3AuthorityEnabled
+        model: dialogueContract && dialogue?.resolution.type === "execute"
+          ? `deterministic:dialogue_state:${dialogue.resolution.source}`
+          : structuredGoalContract
+          ? "deterministic:structured_continuation:goal_next_step"
+          : v3AuthorityEnabled
           ? "deterministic:closed_contract"
           : groundedFollowupContract ? "deterministic:grounded_comparison_followup" : "deterministic",
         provider: null,
@@ -858,6 +979,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     sb, input, brainText, memory, groundedReference: groundedTurn.reference,
     semanticResolutionPath, brainOk: brain.telemetry.ok !== false, fromClosedCompiler: !!narrowContract || !!semanticProviderRecovery,
     durableUserContext, session_id, evidenceCache, advisorEnabled, recentProactive,
+    goalReferenceEnabled,
   };
 
   const steps: CanonicalConversationTurnContract[] = [contract, ...(brain.additional_contracts ?? [])];
@@ -1046,6 +1168,7 @@ type ContractExecutionContext = {
   evidenceCache: ReturnType<typeof createTurnEvidenceCache>;
   advisorEnabled: boolean;
   recentProactive: RecentProactive | null;
+  goalReferenceEnabled?: boolean;
 };
 
 type ToolCallRecord = { tool_name: string; args?: any; result?: any; ok: boolean; error?: string | null };
@@ -1341,7 +1464,7 @@ async function executeContract(
     contract = { ...contract, advisory_kind: LEGACY_ADVISORY_FOR[contract.advisory_kind!] ?? "next_best_action" };
   }
 
-  const advisory = resolveBrainAdvisory(contract);
+  const advisory = resolveBrainAdvisory(contract, { goal_reference: ctx.goalReferenceEnabled === true });
   if (advisory) {
     const advisoryTurn = await executeDeterministicCapability(sb, {
       user_id: input.user_id,
@@ -1663,7 +1786,10 @@ async function executeContract(
     replyKind = "info";
   }
   if (replyKind === "info" && !fulfillmentBlocked && suggestionsAllowed(ctx.durableUserContext)) {
-    const suggestion = suggestionForSemantic(semantic);
+    const offerGoal = DIALOGUE_TURNS.get(ctx.input)?.mode === "on"
+      ? activeGoalFromTurn({ focus_goal: contract.focus?.goal ?? null, tool_calls: semantic.turn?.toolCalls ?? [] })
+      : null;
+    const suggestion = suggestionForSemantic(semantic, offerGoal);
     if (suggestion && !detectContinuationOffer(reply)) reply = `${reply}\n\n${suggestion}`;
   }
 
