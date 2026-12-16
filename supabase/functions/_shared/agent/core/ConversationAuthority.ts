@@ -321,6 +321,7 @@ export async function interpretConversationTurn(input: AuthorityInput): Promise<
     context_text: typedContextText(input),
     deep_model: input.model ?? null,
     provider_override: input.provider_override ?? null,
+    channel: input.channel ?? null,
   });
 
   if (semantic.turn) {

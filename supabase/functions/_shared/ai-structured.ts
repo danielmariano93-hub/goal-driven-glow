@@ -123,16 +123,25 @@ async function waitForRetry(ms: number, signal?: AbortSignal): Promise<boolean> 
 
 const QWEN38_EFFORTS = new Set(["none", "default", "low", "medium", "high"]);
 
-/** Esforço de raciocínio do Qwen 3.8 no Groq, só quando a variável de ambiente pede. */
-export function groqQwen38ReasoningEffort(provider: string, model: string): string | null {
-  if (provider !== "groq" || !/qwen\/qwen3\.8-27b/i.test(model)) return null;
-  let value = "";
+function envLower(name: string): string {
   try {
-    value = String((globalThis as any).Deno?.env?.get?.("NINO_QWEN38_REASONING_EFFORT") ?? "").trim().toLowerCase();
+    return String((globalThis as any).Deno?.env?.get?.(name) ?? "").trim().toLowerCase();
   } catch {
-    value = "";
+    return "";
   }
-  return QWEN38_EFFORTS.has(value) ? value : null;
+}
+
+/**
+ * Esforço de raciocínio do Qwen 3.8 no Groq, só quando NINO_QWEN38_REASONING_EFFORT pede.
+ * Por padrão vale só para os usuários sintéticos (canal "simulator"); clientes reais só
+ * entram com NINO_QWEN38_REASONING_EFFORT_SCOPE=all.
+ */
+export function groqQwen38ReasoningEffort(provider: string, model: string, channel?: string | null): string | null {
+  if (provider !== "groq" || !/qwen\/qwen3\.8-27b/i.test(model)) return null;
+  const value = envLower("NINO_QWEN38_REASONING_EFFORT");
+  if (!QWEN38_EFFORTS.has(value)) return null;
+  const everyone = envLower("NINO_QWEN38_REASONING_EFFORT_SCOPE") === "all";
+  return everyone || channel === "simulator" ? value : null;
 }
 
 export async function callStructuredFunction(args: {
@@ -148,6 +157,8 @@ export async function callStructuredFunction(args: {
   max_attempts?: number;
   /** Internal guard: public callers should leave this unset. */
   disable_failover?: boolean;
+  /** Canal da conversa ("simulator" = usuários sintéticos); só escolhe testes controlados. */
+  channel?: string | null;
 }): Promise<StructuredCallResult> {
   const started = Date.now();
   const model = normalizeAiModel(args.model, args.provider);
@@ -188,8 +199,9 @@ export async function callStructuredFunction(args: {
   }
   // Qwen 3.8 no Groq pensa por padrão ("default"). Teste controlado de 16/12/2026: as
   // saídas cortadas do intérprete podem vir do modo de pensamento. Só muda com a variável
-  // NINO_QWEN38_REASONING_EFFORT definida; sem ela, nada muda (reverter = apagar a variável).
-  const qwenEffort = groqQwen38ReasoningEffort(args.provider.provider, model);
+  // NINO_QWEN38_REASONING_EFFORT definida e, por padrão, só nos usuários sintéticos;
+  // sem ela, nada muda (reverter = apagar a variável).
+  const qwenEffort = groqQwen38ReasoningEffort(args.provider.provider, model, args.channel);
   if (qwenEffort) body.reasoning_effort = qwenEffort;
 
   // The V3 semantic brain does one attempt per model tier. A 429/5xx/contract

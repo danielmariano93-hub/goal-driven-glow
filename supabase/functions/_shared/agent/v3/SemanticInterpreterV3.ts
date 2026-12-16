@@ -39,6 +39,8 @@ export type SemanticInterpreterV3Input = {
   context_text?: string | null;
   model: string;
   provider_override?: AiProviderConfig | null;
+  /** Canal da conversa; "simulator" = usuários sintéticos (testes controlados). */
+  channel?: string | null;
 };
 
 export type SemanticInterpreterV3Telemetry = {
@@ -638,6 +640,7 @@ export async function interpretSemanticTurnV3(
       signal: controller.signal,
       temperature: 0,
       reasoning_effort: "low",
+      channel: input.channel ?? null,
     });
     if (!structured.ok) {
       // Sanitized provider detail (no user text) makes 400 structured-output

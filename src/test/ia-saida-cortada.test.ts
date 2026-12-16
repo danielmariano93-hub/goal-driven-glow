@@ -49,39 +49,61 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const envWith = (vars: Record<string, string>) => ({ env: { get: (k: string) => vars[k] } });
+
 describe("modo de pensamento do Qwen 3.8 só muda com a variável ligada", () => {
   it("sem a variável, nada muda", () => {
-    vi.stubGlobal("Deno", { env: { get: () => undefined } });
-    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b")).toBeNull();
+    vi.stubGlobal("Deno", envWith({}));
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "simulator")).toBeNull();
   });
 
-  it("com a variável, vale só para o Qwen 3.8 no Groq", () => {
-    vi.stubGlobal("Deno", { env: { get: (k: string) => (k === "NINO_QWEN38_REASONING_EFFORT" ? " None " : undefined) } });
-    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b")).toBe("none");
-    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.6-27b")).toBeNull();
-    expect(groqQwen38ReasoningEffort("openai", "qwen/qwen3.8-27b")).toBeNull();
+  it("com a variável, vale só para os usuários sintéticos e só para o Qwen 3.8 no Groq", () => {
+    vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: " None " }));
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "simulator")).toBe("none");
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "whatsapp")).toBeNull();
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", null)).toBeNull();
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.6-27b", "simulator")).toBeNull();
+    expect(groqQwen38ReasoningEffort("openai", "qwen/qwen3.8-27b", "simulator")).toBeNull();
+  });
+
+  it("clientes reais só entram com o escopo 'all'", () => {
+    vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: "none", NINO_QWEN38_REASONING_EFFORT_SCOPE: "all" }));
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "whatsapp")).toBe("none");
   });
 
   it("valor desconhecido é ignorado", () => {
-    vi.stubGlobal("Deno", { env: { get: () => "turbo" } });
-    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b")).toBeNull();
+    vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: "turbo" }));
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "simulator")).toBeNull();
   });
 
-  it("a chamada leva reasoning_effort só quando a variável está ligada", async () => {
+  it("a chamada leva reasoning_effort só no canal de teste com a variável ligada", async () => {
     const fetchMock = vi.fn().mockImplementation(async () => okResponse());
     vi.stubGlobal("fetch", fetchMock);
-    const call = () => callStructuredFunction({
+    const call = (channel: string) => callStructuredFunction({
       provider: groq, model: "qwen/qwen3.8-27b", system: "s", user: "u",
       tool: { name: "emit_test", strict: true, parameters: { type: "object" } },
-      max_attempts: 1, disable_failover: true,
+      max_attempts: 1, disable_failover: true, channel,
     });
+    const sent = (i: number) => JSON.parse(fetchMock.mock.calls[i][1].body).reasoning_effort;
 
-    vi.stubGlobal("Deno", { env: { get: () => undefined } });
-    await call();
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).reasoning_effort).toBeUndefined();
+    vi.stubGlobal("Deno", envWith({}));
+    await call("simulator");
+    expect(sent(0)).toBeUndefined();
 
-    vi.stubGlobal("Deno", { env: { get: () => "none" } });
-    await call();
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body).reasoning_effort).toBe("none");
+    vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: "none" }));
+    await call("simulator");
+    expect(sent(1)).toBe("none");
+    await call("whatsapp");
+    expect(sent(2)).toBeUndefined();
+  });
+
+  it("o canal da conversa chega até a chamada da IA", async () => {
+    const { readFileSync } = await import("node:fs");
+    const read = (f: string) => readFileSync(`supabase/functions/_shared/${f}`, "utf8");
+    expect(read("agent/core/AgentCoreV2.ts").match(/channel: input\.channel,\n\s*\}\) as any/g)?.length).toBe(1);
+    expect(read("agent/core/AgentCoreV2.ts")).toMatch(/channel: input\.channel,\n\s*\} as any\) as Promise<any>/);
+    expect(read("agent/core/ConversationAuthority.ts")).toMatch(/channel: input\.channel \?\? null/);
+    expect(read("agent/v3/SemanticAuthorityV3.ts")).toMatch(/channel: input\.channel \?\? null/);
+    expect(read("agent/v3/SemanticInterpreterV3.ts")).toMatch(/channel: input\.channel \?\? null/);
   });
 });
