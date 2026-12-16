@@ -108,6 +108,10 @@ verify_jwt = false
 # Somente cron (x-cron-secret validado no handler).
 verify_jwt = false
 
+[functions.rumo-tick]
+# Somente cron (x-cron-secret validado no handler). Motor Rumo em sombra.
+verify_jwt = false
+
 [functions.ops-alerts-tick]
 verify_jwt = false
 
