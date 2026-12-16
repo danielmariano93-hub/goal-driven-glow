@@ -257,7 +257,8 @@ describe("estado estruturado da conversa — chave ligada (conversation_state_v1
     const alimentacao = await say("E para alimentação?");
     expect(alimentacao.reply).toMatch(/Alimenta/);
     expect(alimentacao.reply).not.toMatch(/Lazer|D[ií]zimo/);
-    expect(brain.calls).toEqual(["Qual o próximo passo da meta de lazer?"]);
+    // Os dois pedidos dizem a meta: o estado decide sem consultar a IA.
+    expect(brain.calls).toEqual([]);
     expect(dialogueState()?.last_intent).toMatchObject({ goal: "Alimentação" });
   });
 
@@ -265,7 +266,61 @@ describe("estado estruturado da conversa — chave ligada (conversation_state_v1
     await say("Qual o próximo passo da meta de lazer?");
     const again = await say("E qual o próximo passo dessa meta?");
     expect(again.reply).toMatch(/Lazer/);
+    expect(brain.calls).toHaveLength(0);
+  });
+
+  it("rodada de 16/12 (K04): 'como tá a meta de lazer' lido como gasto em Lazer; 'o que eu faço pra cumprir essa meta' fala de Lazer, sem perguntar qual meta", async () => {
+    brain.script = () => contract({
+      mode: "converse", domain: "conversation", act: "new_request", advisory_kind: null, inherit_focus: false,
+      focus: { category: "Lazer", merchant: null, goal: null, period_expression: null, period_expressions: [] },
+      direct_reply: "A meta de Lazer está em R$ 200,00 este mês.",
+      resolution: { intent: "resolved", reference: "not_applicable", time: "not_applicable", entity: "resolved", action: "not_applicable" },
+    });
+    await say("como tá a meta de lazer");
+    expect(dialogueState()?.active_goal?.name).toBe("Lazer");
+
+    brain.script = incidentBrain;
+    const next = await say("e o que eu faço pra cumprir essa meta");
+    expect(next.reply_kind).not.toBe("question");
+    expect(next.reply).toMatch(/Lazer/);
+    expect(next.reply).not.toMatch(/Para qual meta|D[ií]zimo/);
+    expect(brain.calls).toEqual(["como tá a meta de lazer"]);
+  });
+
+  it("rodada de 16/12 (M07): oferta de próximo passo para uma meta e 'me dá um próximo passo pra ela' roda a oferta", async () => {
+    brain.script = () => contract({
+      mode: "converse", domain: "conversation", act: "answer", advisory_kind: null,
+      direct_reply: "Você usou 33% do limite. Quer que eu calcule o próximo passo para a meta de Lazer?",
+      resolution: { intent: "resolved", reference: "not_applicable", time: "not_applicable", entity: "not_applicable", action: "not_applicable" },
+    });
+    await say("me fala do meu mês");
+    expect(dialogueState()?.pending_offer?.action?.goal?.name).toBe("Lazer");
+
+    brain.script = () => genericOfferBrain();
+    const next = await say("me dá um próximo passo pra ela");
+    expect(next.reply).toMatch(/Lazer/);
+    expect(next.reply).not.toMatch(/D[ií]zimo/);
     expect(brain.calls).toHaveLength(1);
+  });
+
+  it("rodada de 16/12 (Apartamento → Mercado): próximo passo geral pedido com o nome de uma meta vira o próximo passo dessa meta", async () => {
+    brain.script = () => contract({
+      advisory_kind: "next_best_action", canonical_request: "Qual o próximo passo para a meta de dízimo?",
+      focus: { category: null, merchant: null, goal: "dízimo", period_expression: null, period_expressions: [] },
+    });
+    const next = await say("o que faço pelo dizimo agora?");
+    expect(next.executed_calls?.map((call: any) => call.tool_name)).toEqual(["get_goal_strategy"]);
+    expect(generalNextAction.calls).toBe(0);
+    expect(db.runs.at(-1)?.context_layers?.turn_trace?.notes).toContain("named_goal_next_step");
+  });
+
+  it("rodada de 16/12 (K05): pedido informal que diz a meta vai direto ao próximo passo dela", async () => {
+    brain.script = () => genericOfferBrain();
+    const next = await say("ahn, qual o próximo passo pra meta de lazer sabe");
+    expect(next.reply).toMatch(/Lazer/);
+    expect(next.reply).not.toMatch(/D[ií]zimo/);
+    expect(brain.calls).toHaveLength(0);
+    expect(db.runs.at(-1)?.model).toBe("deterministic:dialogue_state:goal_named");
   });
 
   it("'não' depois da oferta descarta a oferta, e um 'sim' depois não reabre nada", async () => {
@@ -358,6 +413,25 @@ describe("regras do estado (puras)", async () => {
     expect(servedNextStepGoal([{ tool_name: "get_goal_strategy", ok: true, result: { plans: [{ goalName: "A" }, { goalName: "B" }] } }])).toBeNull();
     expect(servedNextStepGoal([{ tool_name: "get_goal_strategy", ok: true, result: { plans: [{ goalName: "A" }] } }])).toBe("A");
     expect(servedNextStepGoal([{ tool_name: "get_next_best_action", ok: true, result: { focused_goal: "Lazer" } }])).toBe("Lazer");
+  });
+
+  it("meta do turno quando o entendimento só marcou a categoria ou só o texto diz a meta", async () => {
+    const { turnGoalFallback } = await import("../../supabase/functions/_shared/agent/core/DialogueState");
+    expect(turnGoalFallback({ focus_category: "alimentacao", text: "quanto gastei?", catalog })?.name).toBe("Alimentação");
+    // Categoria sem meta de gasto não vira meta.
+    expect(turnGoalFallback({ focus_category: "Transporte", text: "quanto gastei em transporte?", catalog })).toBeNull();
+    expect(turnGoalFallback({ focus_category: null, text: "como tá a meta de dizimo", catalog })?.name).toBe("Dizimo");
+    // Sem a palavra "meta", citar o nome não basta.
+    expect(turnGoalFallback({ focus_category: null, text: "gastei com dizimo", catalog })).toBeNull();
+  });
+
+  it("pedido de próximo passo: nome de uma meta decide; dois nomes ou nenhum não", () => {
+    const empty = emptyDialogueState(now);
+    expect(resolveDialogueTurn({ text: "qual o próximo passo pra meta de dizimo", state: empty, catalog, hasPendingWrite: false }))
+      .toMatchObject({ type: "execute", source: "goal_named" });
+    expect(resolveDialogueTurn({ text: "próximo passo pras metas de dizimo e alimentação", state: empty, catalog, hasPendingWrite: false }).type)
+      .toBe("none");
+    expect(resolveDialogueTurn({ text: "qual o próximo passo?", state: empty, catalog, hasPendingWrite: false }).type).toBe("none");
   });
 
   it("estado de outra versão é descartado", () => {
