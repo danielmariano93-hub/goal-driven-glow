@@ -70,8 +70,8 @@ describe("diagnóstico da saída recusada pela IA", () => {
     expect(schemaIssues(schema, { kind: "read", read: { metric: "goal_progress", limit: 0 } })).toEqual(["minimum:read.limit"]);
   });
 
-  it("reconhece JSON cortado ou que não é JSON, só com o tamanho", () => {
-    expect(diagnoseStructuredFailure(schema, failedBody('{"kind":"read","read":{"metric":"goal'))).toBe("json_truncated:len=37");
+  it("reconhece JSON cortado ou que não é JSON, com o tamanho e o ponto do corte", () => {
+    expect(diagnoseStructuredFailure(schema, failedBody('{"kind":"read","read":{"metric":"goal'))).toBe("json_truncated:len=37:at=read.metric:str");
     expect(diagnoseStructuredFailure(schema, failedBody("Claro! Aqui está"))).toBe("json_not_json:len=16");
   });
 
@@ -124,6 +124,6 @@ describe("turno que termina no 'não consegui processar' conta como falha", () =
 
   it("o interpretador leva o diagnóstico para o motivo e para o log", () => {
     expect(interpreter).toContain("schema: structured.schema_diagnosis ?? null");
-    expect(interpreter).toContain("[schema=${structured.schema_diagnosis.slice(0, 60)}]");
+    expect(interpreter).toContain("[schema=${structured.schema_diagnosis.slice(0, 110)}]");
   });
 });

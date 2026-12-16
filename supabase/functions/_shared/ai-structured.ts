@@ -121,6 +121,20 @@ async function waitForRetry(ms: number, signal?: AbortSignal): Promise<boolean> 
   });
 }
 
+const QWEN38_EFFORTS = new Set(["none", "default", "low", "medium", "high"]);
+
+/** Esforço de raciocínio do Qwen 3.8 no Groq, só quando a variável de ambiente pede. */
+export function groqQwen38ReasoningEffort(provider: string, model: string): string | null {
+  if (provider !== "groq" || !/qwen\/qwen3\.8-27b/i.test(model)) return null;
+  let value = "";
+  try {
+    value = String((globalThis as any).Deno?.env?.get?.("NINO_QWEN38_REASONING_EFFORT") ?? "").trim().toLowerCase();
+  } catch {
+    value = "";
+  }
+  return QWEN38_EFFORTS.has(value) ? value : null;
+}
+
 export async function callStructuredFunction(args: {
   provider: AiProviderConfig;
   model: string;
@@ -172,6 +186,11 @@ export async function callStructuredFunction(args: {
   if (args.provider.provider === "groq" && /openai\/gpt-oss-(?:20b|120b)/i.test(model)) {
     body.reasoning_effort = args.reasoning_effort ?? "low";
   }
+  // Qwen 3.8 no Groq pensa por padrão ("default"). Teste controlado de 16/12/2026: as
+  // saídas cortadas do intérprete podem vir do modo de pensamento. Só muda com a variável
+  // NINO_QWEN38_REASONING_EFFORT definida; sem ela, nada muda (reverter = apagar a variável).
+  const qwenEffort = groqQwen38ReasoningEffort(args.provider.provider, model);
+  if (qwenEffort) body.reasoning_effort = qwenEffort;
 
   // The V3 semantic brain does one attempt per model tier. A 429/5xx/contract
   // transport failure should move to another tier/provider, not hammer the same

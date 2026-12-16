@@ -661,7 +661,7 @@ export async function interpretSemanticTurnV3(
           latency_ms: structured.latency_ms,
           ok: false,
           error: structured.schema_diagnosis
-            ? `${structured.error_code ?? "semantic_interpreter_v3_gateway_error"}[schema=${structured.schema_diagnosis.slice(0, 60)}]`
+            ? `${structured.error_code ?? "semantic_interpreter_v3_gateway_error"}[schema=${structured.schema_diagnosis.slice(0, 110)}]`
             : structured.error_code ?? "semantic_interpreter_v3_gateway_error",
         },
       };
