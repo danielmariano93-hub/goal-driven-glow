@@ -14,7 +14,7 @@ export function groupFailures(results) {
     const e = g.get(r.scenario_id) ?? { id: r.scenario_id, area: r.area ?? null, n: 0, whys: new Map(), example: null, styles: new Set() };
     e.n++;
     if (r.why) e.whys.set(r.why, (e.whys.get(r.why) ?? 0) + 1);
-    if (!e.example && Array.isArray(r.turns) && r.turns[0]) e.example = String(r.turns[0]);
+    if (!e.example && Array.isArray(r.turns) && r.turns.length) e.example = String(r.turns.at(-1)); // a fala que falhou, não a abertura
     if (r.style) e.styles.add(r.style);
     g.set(r.scenario_id, e);
   }
@@ -110,7 +110,7 @@ export function buildWeeklyReport({ summary, results = [], previous = null, capp
     if (groups.length > 5) lines.push(`… e mais ${plural(groups.length - 5, "cenário", "cenários")} com erro.`);
   }
   const extra = [];
-  if (miss) extra.push(`${plural(miss, "conversa", "conversas")} sem registrar o lançamento ou com categoria diferente`);
+  if (miss) extra.push(`${plural(miss, "conversa", "conversas")} incompletas (pediu esclarecimento, recusou ou faltou parte do pedido)`);
   if (infra) extra.push(`${plural(infra, "falha interna", "falhas internas")} (a resposta nem chegou a ser avaliada)`);
   if (extra.length) lines.push("", `Também: ${extra.join("; ")}.`);
 

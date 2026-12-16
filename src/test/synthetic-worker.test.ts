@@ -206,7 +206,7 @@ describe("relatório da rodada", () => {
   });
   it("conta o que não é erro grave e falha interna à parte", () => {
     const t = buildWeeklyReport({ summary: { total: 50, ok: 44, ok_rate: 0.88, wrong: 0, infra: 2, by: { MISS: 4 } }, results: [] });
-    expect(t).toContain("4 conversas sem registrar o lançamento ou com categoria diferente");
+    expect(t).toContain("4 conversas incompletas (pediu esclarecimento, recusou ou faltou parte do pedido)");
     expect(t).toContain("2 falhas internas");
   });
   it("mensagem de rodada que falhou", () => {
