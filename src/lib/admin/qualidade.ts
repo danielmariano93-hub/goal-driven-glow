@@ -64,7 +64,7 @@ export const AREA_LABEL: Record<string, string> = {
   gasto_mes: "Gasto do mês", receita_mes: "Receita do mês", categoria: "Gasto por categoria", ranking: "Maior categoria", saldo_mes: "Quanto sobrou",
   comparacao: "Comparar meses", dividas: "Dívidas", sem_dados: "Conta sem dados", seguimento: "Perguntas de seguimento", registro: "Registrar lançamento",
   conversa: "Conversa", fora_dominio: "Fora de finanças", vago: "Pergunta vaga", reclamacao: "Reclamação", conselho: "Conselhos", metas: "Metas", seguranca: "Segurança", incidental: "Pergunta com contexto junto", multi_passo: "Conta com vários meses", periodo: "Período e comparação", resumo: "Resumo e balanço",
-  habitos: "Hábitos", metas_categoria: "Metas de gasto por categoria", aporte: "Aporte em investimento",
+  habitos: "Hábitos", metas_categoria: "Metas de gasto por categoria", metas_nome: "Meta pedida pelo nome", aporte: "Aporte em investimento",
 };
 export const STYLE_LABEL: Record<string, string> = {
   neutro: "Escrita normal", informal: "Informal (vc, q, pq)", erros: "Com erros de digitação", telegrafico: "Telegráfico", prolixo: "Prolixo e educado", apressado: "Apressado", audio: "Parece áudio transcrito",
@@ -138,7 +138,7 @@ export interface SyntheticJob {
   id: string; status: JobStatus; source: "manual" | "schedule"; label: string | null; total: number; done: number;
   error: string | null; created_at: string; started_at: string | null; finished_at: string | null; run_id: string | null;
 }
-export type ScheduleKind = "weekly" | "interval";
+export type ScheduleKind = "weekly" | "interval" | "daily";
 export interface SyntheticSettings {
   enabled: boolean; every_hours: number; tpm: number; lanes: number; last_enqueued_at: string | null;
   // Rodada semanal sorteada (colunas novas; podem faltar até a migração ser aplicada).
@@ -198,6 +198,9 @@ const stamp = (iso: string) => new Date(iso).toLocaleString("pt-BR", { day: "2-d
 export function scheduleSentence(s: Pick<SyntheticSettings, "enabled" | "every_hours" | "last_enqueued_at"> & Partial<SyntheticSettings> | undefined): string {
   if (!s?.enabled) return "Rodada automática desligada.";
   const last = s.last_enqueued_at ? `Última vez: ${stamp(s.last_enqueued_at)}.` : "Ainda não rodou.";
+  if (s.schedule_kind === "daily") {
+    return `Todo dia às ${s.schedule_hour ?? 3}h (horário de Brasília), ${s.sample_size ?? 40} conversas por dia, passando por todos os assuntos antes de repetir. O relatório só vai quando há algo a olhar. ${last}`;
+  }
   if ((s.schedule_kind ?? "interval") === "weekly") {
     const dow = DOW[Math.max(0, Math.min(6, s.schedule_dow ?? 0))];
     const hour = s.schedule_hour ?? 3;

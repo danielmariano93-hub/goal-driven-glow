@@ -2,8 +2,9 @@
 // vários minutos, mais do que uma Edge Function aguenta; então cada chamada (a cada minuto, pelo pg_cron) toca algumas
 // conversas, grava o resultado e devolve a vez. Duas travas: orçamento de tokens/min e concorrência adaptativa.
 // deno-lint-ignore-file no-explicit-any
-import { buildPlan, executeConversation, interleave, refDate, samplePlan } from "./plan.mjs";
-import { buildFailureReport, buildWeeklyReport } from "./report.mjs";
+import { buildPlan, coveragePlan, coveragePriority, executeConversation, interleave, refDate, samplePlan } from "./plan.mjs";
+import { buildFailureReport, buildWeeklyReport, shouldSendReport, toolCoverageGaps } from "./report.mjs";
+import { SCENARIOS } from "./scenarios.mjs";
 import { consistency, summarizeRun } from "./score.mjs";
 import { createGovernor } from "./governor.mjs";
 import { contextFor } from "./plan.mjs";
@@ -56,6 +57,34 @@ async function sendToOwner(sb: any, body: string): Promise<boolean> {
   } catch { return false; }
 }
 
+/** Histórico das últimas 3 semanas (só id do cenário, veredito e data) para ordenar a rodada por cobertura. */
+async function recentPriority(sb: any): Promise<string[]> {
+  const since = new Date(Date.now() - 21 * 86400e3).toISOString();
+  const rows: any[] = [];
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data, error } = await sb.from("synthetic_results").select("scenario_id,verdict,created_at").gte("created_at", since).range(from, from + 999);
+    if (error) throw new Error(error.message);
+    rows.push(...(data ?? []).map((r: any) => ({ scenario_id: r.scenario_id, verdict: r.verdict, at: r.created_at })));
+    if (!data || data.length < 1000) break;
+  }
+  return coveragePriority(rows, (SCENARIOS as any[]).map((s) => s.id));
+}
+
+/** Ferramentas que clientes usaram nos últimos 7 dias e a bateria não exercitou (só nomes, nenhum texto de conversa). */
+async function coverageGaps(sb: any): Promise<Array<{ tool: string; real: number }>> {
+  const { data: syn } = await sb.from("synthetic_users").select("user_id");
+  const ids = (syn ?? []).map((r: any) => r.user_id).filter(Boolean);
+  const since = new Date(Date.now() - 7 * 86400e3).toISOString();
+  const rows: any[] = [];
+  for (let from = 0; from < 20_000; from += 1000) {
+    const { data, error } = await sb.from("agent_runs").select("user_id,tools_used").gte("started_at", since).range(from, from + 999);
+    if (error) throw new Error(error.message);
+    rows.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return toolCoverageGaps(rows, ids);
+}
+
 const LEASE_MS = 150_000;
 const MIN_REMAINING_MS = 45_000; // não começa uma conversa nova com menos tempo que isso
 
@@ -76,9 +105,17 @@ export async function runJobTick(sb: any, deps: WorkerDeps, opts: { budgetMs?: n
   const cfg = job.config ?? {};
   const ref = refDate(cfg.ref);
   const full = buildPlan({ personas: cfg.personas ?? [], only: cfg.only ?? [], styles: cfg.styles ?? "rotate", reps: cfg.reps ?? 1 }, ref);
-  // Rodada sorteada (a semanal): a semente fica na configuração, então cada fatia recalcula o mesmo plano.
-  const plan = interleave(cfg.random ? samplePlan(full, { sample: cfg.sample, seed: cfg.seed }) : full);
   let cursor = { ...(job.cursor ?? {}) } as any;
+  // Rodada por cobertura (a diária): a prioridade (falhas recentes, cenários testados há mais tempo) é lida UMA vez, na
+  // primeira fatia, e fica no cursor; as fatias seguintes recalculam o mesmo plano com a mesma semente e a mesma ordem.
+  if (cfg.strategy === "coverage" && !cursor.seeded && !Array.isArray(cursor.priority)) {
+    cursor.priority = await recentPriority(sb).catch(() => []);
+  }
+  const plan = interleave(
+    cfg.strategy === "coverage" ? coveragePlan(full, { sample: cfg.sample, seed: cfg.seed, priority: cursor.priority ?? [] })
+    // Rodada sorteada (a semanal): a semente fica na configuração, então cada fatia recalcula o mesmo plano.
+    : cfg.random ? samplePlan(full, { sample: cfg.sample, seed: cfg.seed }) : full,
+  );
   const fail = async (why: string) => {
     await sb.from("synthetic_jobs").update({ status: "failed", error: why.slice(0, 300), lease_until: null, finished_at: new Date().toISOString() }).eq("id", job.id);
     if (cfg.report) await sendToOwner(sb, buildFailureReport({ dateLabel: dateLabel(), why }));
@@ -97,10 +134,10 @@ export async function runJobTick(sb: any, deps: WorkerDeps, opts: { budgetMs?: n
       const sha = currentBuildSha(deps);
       const { data: run, error } = await sb.from("synthetic_runs").insert({
         label: job.label ?? "rodada do painel", suite: "synthetic", git_sha: sha,
-        config: { source: job.source, total: plan.length, styles: cfg.styles ?? "rotate", reps: cfg.reps ?? 1, llm: !!cfg.llm },
+        config: { source: job.source, total: plan.length, styles: cfg.styles ?? "rotate", reps: cfg.reps ?? 1, llm: !!cfg.llm, ...(cfg.strategy ? { strategy: cfg.strategy } : {}) },
       }).select("id").single();
       if (error) return await fail(`registro da rodada: ${error.message}`);
-      cursor = { seeded: true, index: 0, errors: 0, git_sha: sha, run_started_at: new Date().toISOString() };
+      cursor = { seeded: true, index: 0, errors: 0, git_sha: sha, run_started_at: new Date().toISOString(), ...(Array.isArray(cursor.priority) ? { priority: cursor.priority } : {}) };
       await sb.from("synthetic_jobs").update({ run_id: run.id, total: plan.length, cursor }).eq("id", job.id);
       job.run_id = run.id;
     }
@@ -191,8 +228,10 @@ export async function runJobTick(sb: any, deps: WorkerDeps, opts: { budgetMs?: n
           full.push(...(data ?? []));
           if (!data || data.length < 1000) break;
         }
-        summary.report = buildWeeklyReport({ summary, results: full, previous, capped, plannedTotal: plan.length, dateLabel: dateLabel(), runId: job.run_id });
-        summary.report_sent = await sendToOwner(sb, summary.report);
+        const gaps = await coverageGaps(sb).catch(() => []);
+        summary.coverage_gaps = gaps;
+        summary.report = buildWeeklyReport({ summary, results: full, previous, capped, plannedTotal: plan.length, dateLabel: dateLabel(), runId: job.run_id, gaps, coverage: cfg.strategy === "coverage" });
+        summary.report_sent = shouldSendReport(summary, { quiet: !!cfg.report_quiet, gaps }) ? await sendToOwner(sb, summary.report) : false;
       }
       await sb.from("synthetic_runs").update({ summary, finished_at: new Date().toISOString() }).eq("id", job.run_id);
       await sb.from("synthetic_jobs").update({ status: "done", done: index, total: index, lease_until: null, finished_at: new Date().toISOString() }).eq("id", job.id);

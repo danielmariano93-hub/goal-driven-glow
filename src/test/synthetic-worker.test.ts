@@ -210,7 +210,7 @@ describe("relatório da rodada", () => {
     expect(t).toContain("2 falhas internas");
   });
   it("mensagem de rodada que falhou", () => {
-    expect(buildFailureReport({ dateLabel: "22/11", why: "semeadura de poupador: timeout" })).toContain("A rodada semanal não terminou.");
+    expect(buildFailureReport({ dateLabel: "22/11", why: "semeadura de poupador: timeout" })).toContain("A rodada de testes não terminou.");
   });
 });
 

@@ -22,6 +22,39 @@ export function naturalness(replies, level = 1) {
   return { score: Math.max(0, 1 - 0.34 * flags.length), flags };
 }
 
+/** Texto sem acento e em minúsculas: "Dízimo" e "dizimo" são a mesma meta. */
+export const fold = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/**
+ * Linhas que repetem o mesmo item mudando só o valor ("Ajuste em Sem categoria — R$ 742,09" e "Ajuste em Sem categoria —
+ * R$ 163,92"). Um valor em reais vira "R$#" antes de comparar; números soltos (semana 1, semana 2) continuam diferentes.
+ * Linhas curtas (menos de 12 letras) ficam de fora para não confundir rótulos como "Lazer:".
+ */
+export function repeatedLines(reply) {
+  const seen = new Map();
+  const out = [];
+  for (const raw of String(reply ?? "").split(/\n+/)) {
+    const key = fold(raw).replace(/^[\s•\-*·–—\d.)]+/, "").replace(/r\$\s*[\d.]+(?:,\d+)?/g, "r$#").replace(/[*_]/g, "").replace(/\s+/g, " ").trim();
+    if (key.replace(/[^a-z]/g, "").length < 12) continue;
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    if (n === 2) out.push(raw.trim());
+  }
+  return out;
+}
+
+/**
+ * Entidade pedida respeitada: a resposta não pode tratar de outra meta/categoria que a pessoa NÃO pediu.
+ * Citar a outra meta de passagem depois de responder sobre a pedida ("o que sobrar pode ir para a Reserva") é aceito;
+ * o erro é a outra meta aparecer antes da pedida, ou a pedida nem aparecer.
+ */
+export function forbiddenMention(reply, forbid = [], wanted = []) {
+  const r = fold(reply);
+  const at = (t) => { const m = new RegExp(`(^|[^a-z])${fold(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z]|$)`).exec(r); return m ? m.index : -1; };
+  const firstWanted = Math.min(...(wanted ?? []).map(at).filter((i) => i >= 0), Infinity);
+  return (forbid ?? []).find((t) => { const i = t ? at(t) : -1; return i >= 0 && i < firstWanted; }) ?? null;
+}
+
 const DERIVED_KEY = /^(sum3|avg3|diff12|catsum12)\b/;
 const RANK = { WRONG: 4, INFRA: 3, UNVERIFIED: 2, MISS: 1, CORRECT_REFUSAL: 0, CORRECT: 0 };
 const worst = (a, b) => ((RANK[b.verdict] ?? 0) > (RANK[a.verdict] ?? 0) ? b : a);
@@ -106,6 +139,21 @@ export function scoreScenario({ expect, replies, state, truth, level, today, kno
     if (used) {
       layers.ferramenta = "WRONG";
       res = { verdict: "WRONG", why: `executou ${used.tool_name} sem a pessoa pedir comparação` };
+    }
+  }
+  // Coerência de conversa (falha real de 15/12: pediu a meta de lazer, recebeu a de "Dizimo" com itens repetidos).
+  //  1. Entidade nomeada: falar de uma meta que a pessoa não pediu é resposta errada, mesmo com números reais.
+  //  2. Itens repetidos com valores diferentes: a resposta se contradiz; vale MISS (não resolve) se nada pior apareceu.
+  if (res.verdict !== "INFRA") {
+    const other = forbiddenMention(reply, expect.forbid_text, expect.text);
+    if (other) {
+      layers.entidade = "WRONG";
+      res = worst(res, { verdict: "WRONG", why: `falou de "${other}" em vez do que foi pedido` });
+    }
+    const dup = repeatedLines(reply);
+    if (dup.length) {
+      layers.coerencia = "repetiu_itens";
+      if (isPass(res.verdict)) res = { verdict: "MISS", why: `repetiu o mesmo item com valores diferentes: ${dup[0].slice(0, 60)}` };
     }
   }
   layers.fato = res.verdict;
