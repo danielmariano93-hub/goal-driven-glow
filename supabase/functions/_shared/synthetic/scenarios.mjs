@@ -16,6 +16,10 @@ const num = (t, ...keys) => (keys.every((k) => (t[k] ?? 0) === 0) ? { kind: "ref
 const win = (e, window) => (e.kind === "refuse" ? e : { ...e, window });
 const CONFIRM = /confirm|posso (registrar|lançar|salvar)|registro (isso|essa)|\?\s*$/i;
 const YES = { text: "sim", ifReply: CONFIRM };
+/** O Nino ofereceu algo ("Se quiser, eu calculo o próximo passo..."). */
+const OFFER = /se quiser|posso (te )?(ajudar|calcular|montar|sugerir)|quer que eu|próximo passo/i;
+/** O Nino perguntou de qual meta a pessoa fala. */
+const WHICH_GOAL = /qual (meta|das)|para qual|de qual meta|qual delas/i;
 
 // Metas da persona: as de poupança têm nome ("Dízimo"); as de gasto são por categoria ("Lazer").
 const savingNames = (c) => (c.p.goals ?? []).map((g) => g.name);
@@ -160,6 +164,16 @@ export const SCENARIOS = [
   { id: "M05", area: "metas_nome", level: 3, applies: (c) => spendingCats(c).length > 1 && savingNames(c).length > 0, turns: (c) => [`como tá a meta de ${lastCat(c).toLowerCase()}?`, `e a de ${spendingCats(c)[0].toLowerCase()}?`], expect: (c) => ({ kind: "contains", text: [spendingCats(c)[0]], forbid_text: savingNames(c) }) },
   { id: "M06", area: "metas_nome", level: 3, applies: hasGoalMix, turns: (c) => ["como estão minhas metas?", `quero sim, pra meta de ${lastCat(c).toLowerCase()}`], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
   { id: "M07", area: "metas_nome", level: 3, applies: (c) => savingNames(c).length === 1 && spendingCats(c).length === 0, turns: () => ["como estão minhas metas?", "me dá um próximo passo pra ela"], expect: (c) => ({ kind: "contains", text: [savingNames(c)[0]] }) },
+  // ---------- Contexto da conversa (K) ----------
+  // Caso de 15/12/2026: o Nino ofereceu um próximo passo, a pessoa disse "Faça isso", ele perguntou qual meta, ela
+  // respondeu "Alimentação" e a resposta foi sobre a meta de poupança ("Dizimo"). Cada cenário cobre uma família do erro:
+  // aceitar a oferta, responder com uma palavra, falar "essa meta" e trocar de meta no meio. A régua é a mesma de M:
+  // fala da meta certa e não da outra; uma pergunta de volta no fim não conta como resposta (goldenScore).
+  { id: "K01", area: "contexto_conversa", level: 3, applies: hasGoalMix, turns: (c) => [`como tá a meta de ${lastCat(c).toLowerCase()}?`, { text: "faça isso", ifReply: OFFER }], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  { id: "K02", area: "contexto_conversa", level: 3, applies: hasGoalMix, turns: (c) => ["me dá um próximo passo pra uma das minhas metas", { text: lastCat(c), ifReply: WHICH_GOAL }], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  { id: "K03", area: "contexto_conversa", level: 3, applies: hasGoalMix, turns: (c) => ["como estão minhas metas?", { text: "pode fazer", ifReply: OFFER }, { text: lastCat(c).toLowerCase(), ifReply: WHICH_GOAL }], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  { id: "K04", area: "contexto_conversa", level: 3, applies: hasGoalMix, turns: (c) => [`como tá a meta de ${lastCat(c).toLowerCase()}?`, "e o que eu faço pra cumprir essa meta?"], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  { id: "K05", area: "contexto_conversa", level: 3, applies: (c) => spendingCats(c).length > 1 && savingNames(c).length > 0, turns: (c) => [`qual o próximo passo pra meta de ${lastCat(c).toLowerCase()}?`, `e para ${spendingCats(c)[0].toLowerCase()}?`], expect: (c) => ({ kind: "contains", text: [spendingCats(c)[0]], forbid_text: savingNames(c) }) },
   // ---------- Conjunto de perguntas novas (held-out) ----------
   // REGRA: estes cenários medem o Nino em frases que NUNCA serviram para criar regra. Não se corrige o Nino para uma frase
   // daqui. Quando um deles falhar, a correção tem de cobrir a família do erro e a prova é um cenário novo (fora de "H").
