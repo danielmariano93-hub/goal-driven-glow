@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { categoryGoalNextStep } from "../../supabase/functions/_shared/agent/tools";
 import { formatGoalStrategy } from "../../supabase/functions/_shared/agent/core/DeterministicAnswersImpl";
+import { isGoalNextStepOffer } from "../../supabase/functions/_shared/agent/core/GoalReference";
+import { offerGoalFromReply } from "../../supabase/functions/_shared/agent/core/DialogueState";
 import { guardComposedReply } from "../../supabase/functions/_shared/agent/v3/ConversationalComposerV3";
 
 const mercado = (over: Record<string, unknown> = {}) => categoryGoalNextStep({
@@ -69,5 +71,14 @@ describe("meta de gasto: ritmo acima do que cabe por dia", () => {
     expect(guardComposedReply({ text, input: composeInput(mercado()) }).violations).toContain("goal_name_missing");
     const named = "Na meta de mercado você já gastou R$ 776,10; dá para gastar até R$ 8,26 por dia.";
     expect(guardComposedReply({ text: named, input: composeInput(mercado()) }).violations).not.toContain("goal_name_missing");
+  });
+});
+
+describe("oferta de próximo passo para várias metas", () => {
+  it("'nessas metas' é oferta sem meta: o 'pode fazer' pergunta qual", () => {
+    const sentence = "Quer que eu defina um próximo passo para avançar nessas metas?";
+    expect(isGoalNextStepOffer(sentence)).toBe(true);
+    const catalog = [{ name: "Mercado", kind: "spending" }, { name: "Reserva de emergência", kind: "saving" }] as never;
+    expect(offerGoalFromReply(`Resumo das metas.\n\n${sentence}`, catalog)).toEqual({ goal: null });
   });
 });
