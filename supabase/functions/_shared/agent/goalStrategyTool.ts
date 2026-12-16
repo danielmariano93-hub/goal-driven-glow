@@ -8,6 +8,7 @@ import { buildGoalStrategy, type GoalStrategy } from "../engine/goalStrategy.ts"
 import { computeAgentSnapshot } from "../engine/metrics.ts";
 import { behavioralMetricAmount, isRealMonthlyMovement, effectiveCategoryId, type TransactionRow } from "../engine/facts.ts";
 import { todaySaoPaulo } from "./parser.ts";
+import { goalNameMatches } from "./core/GoalNameMatch.ts";
 
 const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
@@ -19,6 +20,13 @@ function shiftMonth(ym: string, delta: number): string {
   const [year, month] = ym.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1 + delta, 1));
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+/** Categorias que não são gasto de escolha (dívida, aplicação, imposto, renda). */
+export function isNotDiscretionaryCategory(name: unknown, slug?: unknown): boolean {
+  const text = `${String(name ?? "")} ${String(slug ?? "")}`.toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return /divida|emprestimo|financiament|consignad|parcelamento de fatura|aplicac|resgate|investiment|imposto|taxas? obrigat|transferencia/.test(text);
 }
 
 export type GoalStrategyResult = {
@@ -51,7 +59,9 @@ export async function computeGoalStrategy(
       .select("amount,category_id,type,status,movement_kind,occurred_at,payment_method,credit_card_id,refund_of_transaction_id")
       .eq("user_id", userId).eq("type", "expense").eq("status", "confirmed")
       .gte("occurred_at", historyStart),
-    sb.from("categories").select("id,name").eq("user_id", userId),
+    // Categorias do usuário E as padrão do app (user_id nulo): sem as padrão,
+    // "Lazer", "Mercado" etc. viravam várias linhas "Sem categoria".
+    sb.from("categories").select("id,name,slug").or(`user_id.eq.${userId},user_id.is.null`),
   ]);
 
   for (const [source, response] of [
@@ -62,7 +72,11 @@ export async function computeGoalStrategy(
   }
 
   const categoryName = new Map<string, string>();
-  for (const row of ((categoriesRes.data ?? []) as any[])) categoryName.set(row.id, row.name);
+  const notCuttable = new Set<string>();
+  for (const row of ((categoriesRes.data ?? []) as any[])) {
+    categoryName.set(row.id, row.name);
+    if (isNotDiscretionaryCategory(row.name, row.slug)) notCuttable.add(row.id);
+  }
 
   // Gasto por categoria: mês corrente vs média dos 3 meses anteriores (linha de base própria).
   const currentByCategory = new Map<string, number>();
@@ -88,13 +102,26 @@ export async function computeGoalStrategy(
       priorByCategory.set(key, [...(priorByCategory.get(key) ?? []), value]);
     }
   }
-  const overspendCategories = [...currentByCategory.entries()].map(([key, value]) => {
+  // Uma linha por NOME e só gasto que dá para cortar: parcela de dívida, aplicação e imposto não são
+  // "ajuste" de comportamento (incidente de 16/12/2026).
+  const byName = new Map<string, { monthlyAvg: number; baseline: number }>();
+  for (const [key, value] of currentByCategory.entries()) {
+    // Gasto sem categoria conhecida não vira "coloque limite em Sem categoria":
+    // não existe limite possível ali.
+    if (notCuttable.has(key) || !categoryName.has(key)) continue;
     const history = priorByCategory.get(key) ?? [];
     const baseline = history.length
-      ? round2(history.reduce((sum, item) => sum + item, 0) / history.length)
+      ? history.reduce((sum, item) => sum + item, 0) / history.length
       : value;
-    return { name: categoryName.get(key) ?? "Sem categoria", monthlyAvg: round2(value), baseline };
-  });
+    const name = categoryName.get(key) as string;
+    const entry = byName.get(name) ?? { monthlyAvg: 0, baseline: 0 };
+    entry.monthlyAvg += value;
+    entry.baseline += baseline;
+    byName.set(name, entry);
+  }
+  const overspendCategories = [...byName.entries()].map(([name, entry]) => ({
+    name, monthlyAvg: round2(entry.monthlyAvg), baseline: round2(entry.baseline),
+  }));
 
   const contributions = ((contribsRes.data ?? []) as any[]);
   const investments = ((investmentsRes.data ?? []) as any[]);
@@ -107,7 +134,8 @@ export async function computeGoalStrategy(
   const goals = ((goalsRes.data ?? []) as any[]).filter((goal) => {
     if (!wanted) return true;
     return String(goal.id).toLowerCase() === wanted
-      || String(goal.name ?? "").toLowerCase().includes(wanted);
+      || String(goal.name ?? "").toLowerCase().includes(wanted)
+      || (!args.goal_id && goalNameMatches(goal.name, wanted));
   });
 
   const plans = goals.map((goal) => {

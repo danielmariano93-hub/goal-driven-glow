@@ -4,6 +4,7 @@ import {
   aiEndpoint, aiJsonHeaders, normalizeAiModel, resolveAiFailoverProvider,
   type AiProviderConfig,
 } from "./ai-runtime.ts";
+import { diagnoseStructuredFailure } from "./ai-schema-diagnosis.ts";
 
 export type StructuredFunctionSpec = {
   name: string;
@@ -26,6 +27,8 @@ export type StructuredCallResult = {
   error_detail: string | null;
   attempts?: number;
   failover_from?: AiProviderConfig["provider"] | null;
+  /** Por que a saída recusada não segue o schema (só caminhos e códigos, nunca texto livre). */
+  schema_diagnosis?: string | null;
 };
 
 const MAX_STRUCTURED_ATTEMPTS = 3;
@@ -228,11 +231,13 @@ export async function callStructuredFunction(args: {
         failover_from: args.provider.provider,
       };
     }
+    const schemaDiagnosis = status === 400 ? diagnoseStructuredFailure(args.tool.parameters, raw) : null;
     return {
       ok: false, status, provider: args.provider.provider, model,
       arguments: "", body: json, input_tokens: 0, output_tokens: 0,
       latency_ms: Date.now() - started, error_code: errorCode,
       error_detail: detail, attempts, failover_from: null,
+      schema_diagnosis: schemaDiagnosis,
     };
   }
 

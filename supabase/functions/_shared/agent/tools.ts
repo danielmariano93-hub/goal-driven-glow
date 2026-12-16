@@ -1607,6 +1607,59 @@ export async function get_goals_overview(ctx: ToolContext, args: { category?: st
 }
 
 /**
+ * Próximo passo de uma meta de GASTO por categoria (teto do mês), com os
+ * números do motor da meta: quanto ainda cabe, por dia, contra o ritmo atual.
+ */
+export function categoryGoalNextStep(goal: any) {
+  const r2 = (value: number) => Math.round((Number(value) || 0) * 100) / 100;
+  const limit = r2(goal.target);
+  const spent = r2(goal.achieved);
+  const remaining = r2(Math.max(0, limit - spent));
+  const daysLeft = Math.max(0, Number(goal.remaining_days ?? 0));
+  const elapsed = Math.max(0, Number(goal.elapsed_days ?? 0));
+  const dailyAllowance = goal.daily_allowance == null
+    ? (daysLeft > 0 ? r2(remaining / daysLeft) : null)
+    : r2(goal.daily_allowance);
+  const dailyAverage = elapsed > 0 ? r2(spent / elapsed) : null;
+  const projected = r2(goal.projected_final_spend ?? spent);
+  const overage = r2(goal.projected_overage ?? Math.max(0, projected - limit));
+  const forecast = String(goal.forecast ?? categoryGoalForecast("", spent, limit));
+  const reliable = goal.projection_reliable !== false;
+  let next_action: string;
+  if (spent > limit + 0.009) {
+    next_action = `Segure novos gastos em ${goal.name} até o fim do mês: o limite já passou em ${brlPlain(spent - limit)}.`;
+  } else if (daysLeft <= 0) {
+    next_action = `O período de ${goal.name} está fechando com ${brlPlain(remaining)} de sobra.`;
+  } else if (forecast === "at_risk" || forecast === "attention" || forecast === "at_limit" || (reliable && overage > 0)) {
+    next_action = `Gaste no máximo ${brlPlain(dailyAllowance ?? 0)} por dia em ${goal.name} nos próximos ${daysLeft} dias para fechar dentro do limite`
+      + (dailyAverage != null ? ` (hoje a média é ${brlPlain(dailyAverage)} por dia).` : ".");
+  } else {
+    next_action = `Mantenha até ${brlPlain(dailyAllowance ?? 0)} por dia em ${goal.name} nos próximos ${daysLeft} dias`
+      + (reliable && limit > projected ? `; no ritmo atual devem sobrar ${brlPlain(limit - projected)} do limite.` : ".");
+  }
+  return {
+    formula_version: "category_goal_next_step.v1",
+    kind: "category_spending_goal",
+    category_goal: {
+      name: goal.name,
+      limit, spent, remaining,
+      days_left: daysLeft,
+      daily_allowance: dailyAllowance,
+      daily_average: dailyAverage,
+      projected_final_spend: projected,
+      projected_overage: overage,
+      projection_reliable: reliable,
+      forecast,
+      next_action,
+    },
+  };
+}
+
+function brlPlain(value: number): string {
+  return `R$ ${(Math.round((Number(value) || 0) * 100) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
  * Plano de ataque da meta: quanto por mês, quanto por semana, de onde tirar
  * e qual é o próximo passo. Tudo calculado, nada estimado pelo modelo.
  */
@@ -1616,6 +1669,35 @@ export async function get_goal_strategy(
 ): Promise<ToolResult> {
   try {
     const result = await computeGoalStrategy(ctx.sb, ctx.user_id, args);
+    const requested = String(args.goal ?? "").trim();
+    // Meta NOMEADA que não é de guardar: pode ser um teto de gasto por categoria
+    // ("meta de lazer"). O próximo passo dela é ritmo de gasto, não aporte.
+    if (requested && !args.goal_id && result.plans.length === 0) {
+      const overview = await get_goals_overview(ctx, { goal: requested });
+      const categories = overview.ok ? (((overview.result as any)?.category_goals ?? []) as any[]) : [];
+      const category = categories.find((item) => item.period_open !== false) ?? categories[0];
+      if (category) {
+        return { ok: true, result: { ...result, ...categoryGoalNextStep(category) } };
+      }
+      // Nome citado não bate com nenhuma meta: dizer isso, e não responder
+      // sobre outra meta como se fosse a pedida.
+      const [all, everyGoal] = await Promise.all([
+        computeGoalStrategy(ctx.sb, ctx.user_id, {}),
+        get_goals_overview(ctx, {}),
+      ]);
+      const categoryNames = everyGoal.ok
+        ? (((everyGoal.result as any)?.category_goals ?? []) as any[]).map((item) => String(item.name ?? "")).filter(Boolean)
+        : [];
+      return {
+        ok: true,
+        result: {
+          ...result,
+          goal_not_found: requested,
+          available_goals: [...new Set([...all.plans.map((plan) => plan.goalName), ...categoryNames])].slice(0, 6),
+          message: `Nenhuma meta chamada "${requested}" encontrada.`,
+        },
+      };
+    }
     if (result.plans.length === 0) {
       return { ok: true, result: { ...result, message: "Nenhuma meta ativa encontrada para montar o plano." } };
     }
