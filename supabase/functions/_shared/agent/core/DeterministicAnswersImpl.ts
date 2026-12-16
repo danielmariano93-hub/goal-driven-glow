@@ -761,6 +761,8 @@ export async function executeDeterministicCapability(
   // LLM: a resposta sai formatada direto do resultado do motor.
   else if (capability.name === "merchant_distribution") reply = formatMerchantDistribution(execution.result);
   else if (capability.name === "financial_evolution") reply = formatFinancialEvolution(execution.result);
+  // `nino_goal_reference.v1`: próximo passo de uma meta citada sai no formato da meta.
+  else if (capability.name === "next_best_action" && (execution.result as any)?.focused_goal) reply = formatGoalStrategy(execution.result);
   else if (capability.name === "next_best_action") reply = formatNextBestAction(execution.result);
   else if (capability.name === "emotional_checkin") {
     reply = formatEmotionalCheckin(execution.result);

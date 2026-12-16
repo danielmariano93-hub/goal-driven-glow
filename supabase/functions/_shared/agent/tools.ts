@@ -1714,10 +1714,24 @@ export async function get_goal_strategy(
  */
 export async function get_next_best_action(
   ctx: ToolContext,
-  args: { months?: number } = {},
+  args: { months?: number; goal?: string } = {},
 ): Promise<ToolResult> {
   try {
-    const result = await computeNextBestAction(ctx.sb, ctx.user_id, args);
+    // `nino_goal_reference.v1`: com uma meta citada, o próximo passo é DESSA meta,
+    // conferida contra os dados. Sem isto o motor geral respondia sobre a primeira
+    // meta da lista (incidente de 15/12/2026: "Alimentação" respondido com "Dízimo").
+    // Nome que não é meta (ex.: só uma categoria sem teto) segue para o pedido geral.
+    const requestedGoal = String(args.goal ?? "").trim();
+    if (requestedGoal) {
+      const focused = await get_goal_strategy(ctx, { goal: requestedGoal });
+      const r = focused.ok ? (focused.result as Record<string, unknown>) : null;
+      const matched = r && !r.goal_not_found
+        && ((Array.isArray(r.plans) && r.plans.length > 0) || r.kind === "category_spending_goal");
+      if (matched) {
+        return { ok: true, result: { ...r, focused_goal: requestedGoal, goal_reference: "nino_goal_reference.v1" } };
+      }
+    }
+    const result = await computeNextBestAction(ctx.sb, ctx.user_id, { months: args.months });
     const recommendationId = await persistNextActionRecommendation(
       ctx.sb, ctx.user_id, result, "chat",
     ).catch(() => null);
@@ -4082,6 +4096,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
       type: "object",
       properties: {
         months: { type: "integer", minimum: 3, maximum: 36 },
+        goal: optionalStr,
       },
       additionalProperties: false,
     },
