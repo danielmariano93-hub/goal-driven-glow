@@ -173,3 +173,30 @@ Até aqui, todo cenário nascia de uma falha já vista, então o placar media o 
 - **Gabaritos derivados** (`personas.mjs`): `sum3:exp|inc|net`, `avg3:exp`, `diff12:exp`, `catsum12:<categoria>`, calculados da própria lista semeada.
 - **Regra de uso:** não se corrige o Nino para uma frase de H. Se H falhar, a correção cobre a família do erro e a prova é um cenário novo fora de H. Um teste garante que a frase medida de H nunca repete a de um cenário de correção.
 - **Como rodar:** `only` = ids H (exportados como `HELDOUT_IDS`), `reps` = 3. O resumo da rodada traz `consistency` (pass^k): um cenário só conta como consistente se acertou nas 3 repetições.
+
+## Ciclo diário: reconferir o que foi publicado e testar o que ninguém pensou (16/12/2026)
+
+A rodada diária (3h, 40 conversas) monta o plano em três partes, nesta ordem:
+
+1. **Perguntas novas do dia (até 8).** Na primeira fatia, a IA recebe as falhas da bateria dos últimos 14 dias (texto de
+   teste), os nomes das ferramentas que clientes reais usaram nos últimos 7 dias (sem texto de cliente) e uma lista de
+   temas que costumam quebrar (aceitar oferta com "faça isso", trocar de meta no meio, pronome no lugar do nome, corrigir o
+   Nino, dois pedidos juntos, cancelar no meio...). Ela propõe conversas novas; cada uma é conferida por
+   `validateHypothesis` (`_shared/synthetic/hypotheses.mjs`): só vale nome que existe nos dados da persona, chave do
+   gabarito que existe e não é zero, mês escrito como `{M1}` (nunca pelo nome) e valor de registro que aparece na fala.
+   **A IA aponta qual dado a resposta precisa trazer; o valor certo sai sempre dos dados semeados**, então uma hipótese
+   não traz gabarito inventado.
+2. **Vigia de regressão (até 16).** Todo cenário que falhou nos últimos 14 dias volta todo dia, mesmo depois de passar,
+   para confirmar que a correção publicada segurou (`regressionWatch` em `plan.mjs`). Primeiro o que ainda falha.
+3. **Cobertura** do resto, testados há mais tempo primeiro.
+
+Ciclo de vida em `synthetic_hypotheses`: `nova` → (errou) `fixa`, teste permanente que entra na vigia enquanto falhar e
+depois segue na cobertura; (acertou de primeira) `passou`; (3 falhas internas) `descartada`.
+
+**Falhas reais entram pelo mesmo caminho:** quem revisa respostas erradas grava a família do erro como hipótese
+(`source = 'falha_real'`, `status = 'nova'`, falas de teste com `{M1}` e `expect` como em `validateHypothesis`), e ela roda
+na próxima rodada. Nunca copiar o texto do cliente: reescrever a situação numa persona de teste.
+
+O resumo da rodada (`synthetic_runs.summary`) traz `regression` (vigiados, rodados, ainda com erro), `hypotheses`
+(criadas, recusadas, testadas, que acharam erro) e `new_failures` (erraram hoje e não erravam nas 2 semanas anteriores),
+que a revisão diária de respostas erradas lê. O relatório no WhatsApp sai sempre que há erro novo ou hipótese que achou erro.

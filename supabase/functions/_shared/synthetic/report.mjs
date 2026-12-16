@@ -71,10 +71,11 @@ export function toolCoverageGaps(rows = [], syntheticIds = []) {
  */
 export function shouldSendReport(summary, { quiet = false, gaps = [] } = {}) {
   if (!quiet) return true;
-  return Number(summary?.wrong ?? 0) > 0 || Number(summary?.infra ?? 0) > 0 || Number(summary?.ok_rate ?? 1) < 0.9 || gaps.length > 0;
+  return Number(summary?.wrong ?? 0) > 0 || Number(summary?.infra ?? 0) > 0 || Number(summary?.ok_rate ?? 1) < 0.9 || gaps.length > 0
+    || (summary?.new_failures?.length ?? 0) > 0 || Number(summary?.hypotheses?.found ?? 0) > 0;
 }
 
-export function buildWeeklyReport({ summary, results = [], previous = null, capped = false, plannedTotal, dateLabel, runId, gaps = [], coverage = false }) {
+export function buildWeeklyReport({ summary, results = [], previous = null, capped = false, plannedTotal, dateLabel, runId, gaps = [], coverage = false, hypotheses = null, newFailures = [] }) {
   const total = Number(summary?.total ?? results.length);
   const wrong = Number(summary?.wrong ?? 0);
   const infra = Number(summary?.infra ?? 0);
@@ -97,6 +98,17 @@ export function buildWeeklyReport({ summary, results = [], previous = null, capp
     const diff = Math.round((rate - Number(previous.ok_rate)) * 1000) / 10;
     const trend = Math.abs(diff) < 0.5 ? "estável" : diff > 0 ? `melhorou ${pct(diff / 100)} ponto(s)` : `piorou ${pct(-diff / 100)} ponto(s)`;
     lines.push(`Rodada anterior: ${pct(previous.ok_rate)}% certas, ${plural(Number(previous.wrong ?? 0), "errada", "erradas")}. Agora ${trend}.`);
+  }
+
+  // O ciclo do dia: o que foi corrigido nas últimas 2 semanas foi reconferido, e perguntas novas foram criadas.
+  const reg = summary?.regression;
+  if (reg?.ran) lines.push("", `Reconferi ${plural(reg.ran, "conversa", "conversas")} de assuntos que falharam nas últimas 2 semanas: ${reg.failing ? `${reg.failing} ainda com erro` : "todas certas"}.`);
+  if (hypotheses && (hypotheses.tested_new || hypotheses.generated)) {
+    const n = Number(hypotheses.tested_new ?? 0), f = Number(hypotheses.found ?? 0);
+    lines.push(`Perguntas novas criadas hoje: ${n} testadas${f ? `, ${plural(f, "achou erro e virou teste fixo", "acharam erro e viraram testes fixos")}` : ", nenhuma achou erro"}.`);
+  }
+  if (newFailures.length) {
+    lines.push("", `Erros novos (não aconteciam nas 2 semanas anteriores): ${newFailures.slice(0, 4).map((x) => x.scenario_id).join(", ")}${newFailures.length > 4 ? ` e mais ${newFailures.length - 4}` : ""}. Vão para a revisão de respostas erradas.`);
   }
 
   const groups = groupFailures(results);

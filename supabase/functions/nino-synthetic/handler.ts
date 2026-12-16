@@ -62,6 +62,20 @@ async function paraphrase(body: any) {
   } catch { return { variants: [], note: "resposta fora do formato" }; }
 }
 
+/** Pedido livre à IA para criar as hipóteses do dia (prompt montado em hypotheses.mjs, só com dados de teste). */
+async function generate(prompt: string) {
+  const cfg = resolveAiProvider();
+  if (!cfg) return { text: "", note: "sem provedor de IA configurado" };
+  const res = await fetch(aiEndpoint(cfg, "/chat/completions"), {
+    method: "POST", headers: aiJsonHeaders(cfg),
+    body: JSON.stringify({ model: cfg.modelOverride, temperature: 0.8, max_tokens: 6000, reasoning_effort: "low", messages: [{ role: "user", content: String(prompt).slice(0, 20_000) }] }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) return { text: "", note: `provedor ${res.status}` };
+  const j = await res.json();
+  return { text: String(j?.choices?.[0]?.message?.content ?? ""), tokens: Number(j?.usage?.total_tokens ?? 0) };
+}
+
 export async function newConversation(sb: any, userId: string) {
   // Cada cenário começa do zero: a sessão (memória de período, categoria, última análise) é por usuário e canal e
   // sobrevivia ao cenário anterior ("o lançamento que você corrigiu foi R$ 45" aparecendo em "quanto foi?").
@@ -116,7 +130,7 @@ export async function cleanupTxs(sb: any, userId: string, since: string) {
   return data?.length ?? 0;
 }
 
-export { personaUser, paraphrase };
+export { personaUser, paraphrase, generate };
 
 /** Cenário de acontecimento (A4): semeia no sandbox, simula o pipeline (nada é enviado nem gravado) e limpa. */
 export async function runProactiveEventScenario(sb: any, userId: string, scenario: ProactiveEventScenario, now: Date) {
@@ -210,7 +224,7 @@ export async function handle(req: Request, opts: HandlerOptions = {}): Promise<R
 
   if (action === "tick") {
     // A rotina agendada não espera a resposta: a fatia roda em segundo plano (`wait: true` aguarda, para teste).
-    const work = runJobTick(sb, { newConversation, runTurn, listTxs, cleanupTxs, personaUser, paraphrase }, { budgetMs: Number(body.budget_ms ?? 100_000) });
+    const work = runJobTick(sb, { newConversation, runTurn, listTxs, cleanupTxs, personaUser, paraphrase, generate }, { budgetMs: Number(body.budget_ms ?? 100_000) });
     if (body.wait === true) return json(await work);
     (globalThis as any).EdgeRuntime?.waitUntil?.(work.catch(() => undefined));
     return json({ accepted: true });
