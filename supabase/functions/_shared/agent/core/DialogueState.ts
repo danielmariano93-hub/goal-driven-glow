@@ -523,11 +523,19 @@ export function servedNextStepGoal(calls: ServedCall[] | null | undefined): stri
 }
 
 /** Meta citada na própria frase de oferta de próximo passo ("...para a meta de Lazer"). */
+function isNextStepWording(sentence: string): boolean {
+  return /\bproximo passo\b/.test(tokens(sentence).join(" "));
+}
+
 export function offerGoalFromReply(reply: string, catalog: DialogueGoal[]): { goal: string | null } | null {
   const sentences = String(reply ?? "").split(/\n+|(?<=[.!?])\s+/);
   for (const sentence of sentences.reverse()) {
-    if (!isGoalNextStepOffer(sentence)) continue;
     const named = goalsNamedIn(sentence, catalog);
+    // A redação final às vezes oferece o próximo passo pelo nome da meta, sem a palavra "meta"
+    // ("Quer que eu crie um próximo passo para avançar na reserva de emergência?"): rodada de
+    // 16/12 (M06, telegráfico) perdeu essa oferta e o "quero sim pra meta de mercado" virou registro.
+    const offerByName = named.length === 1 && /\?\s*$/.test(sentence.trim()) && isNextStepWording(sentence);
+    if (!isGoalNextStepOffer(sentence) && !offerByName) continue;
     return { goal: named.length === 1 ? named[0].name : null };
   }
   return null;

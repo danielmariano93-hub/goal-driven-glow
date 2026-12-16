@@ -82,3 +82,18 @@ describe("oferta de próximo passo para várias metas", () => {
     expect(offerGoalFromReply(`Resumo das metas.\n\n${sentence}`, catalog)).toEqual({ goal: null });
   });
 });
+
+describe("oferta de próximo passo que diz a meta pelo nome, sem a palavra 'meta' (M06, telegráfico)", () => {
+  const catalog = [{ name: "Mercado", kind: "spending" }, { name: "Reserva de emergência", kind: "saving" }] as never;
+
+  it("pergunta de próximo passo com o nome de UMA meta é oferta para essa meta", () => {
+    const reply = "Já está em 86% no Mercado.\n\nQuer que eu crie um próximo passo para avançar na reserva de emergência?";
+    expect(offerGoalFromReply(reply, catalog)).toEqual({ goal: "Reserva de emergência" });
+  });
+
+  it("sem pergunta, sem 'próximo passo' ou com duas metas não vira oferta", () => {
+    expect(offerGoalFromReply("O próximo passo da reserva de emergência é guardar R$ 500.", catalog)).toBeNull();
+    expect(offerGoalFromReply("Quer que eu olhe a reserva de emergência?", catalog)).toBeNull();
+    expect(offerGoalFromReply("Quer um próximo passo para o mercado e a reserva de emergência?", catalog)).toBeNull();
+  });
+});
