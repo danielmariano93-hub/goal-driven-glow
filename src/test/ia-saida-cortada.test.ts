@@ -51,50 +51,50 @@ afterEach(() => {
 
 const envWith = (vars: Record<string, string>) => ({ env: { get: (k: string) => vars[k] } });
 
-describe("modo de pensamento do Qwen 3.8 só muda com a variável ligada", () => {
-  it("sem a variável, nada muda", () => {
+describe("modo de pensamento do Qwen 3.8: experimento só nos usuários sintéticos", () => {
+  it("sem variável, os sintéticos usam 'none' e clientes reais não mudam", () => {
     vi.stubGlobal("Deno", envWith({}));
-    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "simulator")).toBeNull();
-  });
-
-  it("com a variável, vale só para os usuários sintéticos e só para o Qwen 3.8 no Groq", () => {
-    vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: " None " }));
     expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "simulator")).toBe("none");
     expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "whatsapp")).toBeNull();
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "app")).toBeNull();
     expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", null)).toBeNull();
     expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.6-27b", "simulator")).toBeNull();
     expect(groqQwen38ReasoningEffort("openai", "qwen/qwen3.8-27b", "simulator")).toBeNull();
   });
 
-  it("clientes reais só entram com o escopo 'all'", () => {
+  it("a variável troca o valor nos sintéticos ('default' desliga o experimento)", () => {
+    vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: " Default " }));
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "simulator")).toBe("default");
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "whatsapp")).toBeNull();
+  });
+
+  it("clientes reais só entram com valor e escopo 'all' definidos", () => {
+    vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT_SCOPE: "all" }));
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "whatsapp")).toBeNull();
     vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: "none", NINO_QWEN38_REASONING_EFFORT_SCOPE: "all" }));
     expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "whatsapp")).toBe("none");
   });
 
-  it("valor desconhecido é ignorado", () => {
+  it("valor desconhecido volta ao padrão do experimento", () => {
     vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: "turbo" }));
-    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "simulator")).toBeNull();
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "simulator")).toBe("none");
+    expect(groqQwen38ReasoningEffort("groq", "qwen/qwen3.8-27b", "whatsapp")).toBeNull();
   });
 
-  it("a chamada leva reasoning_effort só no canal de teste com a variável ligada", async () => {
+  it("a chamada leva reasoning_effort só no canal de teste", async () => {
     const fetchMock = vi.fn().mockImplementation(async () => okResponse());
     vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("Deno", envWith({}));
     const call = (channel: string) => callStructuredFunction({
       provider: groq, model: "qwen/qwen3.8-27b", system: "s", user: "u",
       tool: { name: "emit_test", strict: true, parameters: { type: "object" } },
       max_attempts: 1, disable_failover: true, channel,
     });
     const sent = (i: number) => JSON.parse(fetchMock.mock.calls[i][1].body).reasoning_effort;
-
-    vi.stubGlobal("Deno", envWith({}));
     await call("simulator");
-    expect(sent(0)).toBeUndefined();
-
-    vi.stubGlobal("Deno", envWith({ NINO_QWEN38_REASONING_EFFORT: "none" }));
-    await call("simulator");
-    expect(sent(1)).toBe("none");
+    expect(sent(0)).toBe("none");
     await call("whatsapp");
-    expect(sent(2)).toBeUndefined();
+    expect(sent(1)).toBeUndefined();
   });
 
   it("o canal da conversa chega até a chamada da IA", async () => {

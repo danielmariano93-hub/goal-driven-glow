@@ -132,15 +132,19 @@ function envLower(name: string): string {
 }
 
 /**
- * Esforço de raciocínio do Qwen 3.8 no Groq, só quando NINO_QWEN38_REASONING_EFFORT pede.
- * Por padrão vale só para os usuários sintéticos (canal "simulator"); clientes reais só
- * entram com NINO_QWEN38_REASONING_EFFORT_SCOPE=all.
+ * Esforço de raciocínio do Qwen 3.8 no Groq.
+ * Experimento de 16/12/2026: nos usuários sintéticos (canal "simulator") o padrão é "none"
+ * (sem modo de pensamento), para comparar as respostas cortadas na bateria. Clientes reais
+ * não mudam. NINO_QWEN38_REASONING_EFFORT troca o valor (ex.: "default" desliga o
+ * experimento) e NINO_QWEN38_REASONING_EFFORT_SCOPE=all estende a todos.
  */
+export const QWEN38_SYNTHETIC_DEFAULT_EFFORT = "none";
+
 export function groqQwen38ReasoningEffort(provider: string, model: string, channel?: string | null): string | null {
   if (provider !== "groq" || !/qwen\/qwen3\.8-27b/i.test(model)) return null;
-  const value = envLower("NINO_QWEN38_REASONING_EFFORT");
-  if (!QWEN38_EFFORTS.has(value)) return null;
-  const everyone = envLower("NINO_QWEN38_REASONING_EFFORT_SCOPE") === "all";
+  const configured = envLower("NINO_QWEN38_REASONING_EFFORT");
+  const value = QWEN38_EFFORTS.has(configured) ? configured : QWEN38_SYNTHETIC_DEFAULT_EFFORT;
+  const everyone = envLower("NINO_QWEN38_REASONING_EFFORT_SCOPE") === "all" && QWEN38_EFFORTS.has(configured);
   return everyone || channel === "simulator" ? value : null;
 }
 
@@ -198,9 +202,8 @@ export async function callStructuredFunction(args: {
     body.reasoning_effort = args.reasoning_effort ?? "low";
   }
   // Qwen 3.8 no Groq pensa por padrão ("default"). Teste controlado de 16/12/2026: as
-  // saídas cortadas do intérprete podem vir do modo de pensamento. Só muda com a variável
-  // NINO_QWEN38_REASONING_EFFORT definida e, por padrão, só nos usuários sintéticos;
-  // sem ela, nada muda (reverter = apagar a variável).
+  // saídas cortadas do intérprete podem vir do modo de pensamento. Só os usuários
+  // sintéticos mudam (ver groqQwen38ReasoningEffort); clientes reais seguem iguais.
   const qwenEffort = groqQwen38ReasoningEffort(args.provider.provider, model, args.channel);
   if (qwenEffort) body.reasoning_effort = qwenEffort;
 
