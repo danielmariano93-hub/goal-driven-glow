@@ -489,6 +489,50 @@ describe("meta citada pelo nome que a IA marcou como referência (goal_reference
     expect(db.runs.at(-1)?.route_reason).toContain("named_goal_reference");
   });
 
+  it("rodada de 16/12 (M05): 'e a de lazer' lido como gasto da categoria, com 'meta' no pedido normalizado, lê a meta", async () => {
+    flags.on = new Set(["goal_reference_v1"]);
+    brain.script = () => contract({
+      act: "follow_up", mode: "read", domain: "financial_read", inherit_focus: true,
+      canonical_request: "Como está a meta de gastos da categoria Lazer?",
+      focus: { category: "Lazer", merchant: null, goal: null, period_expression: null, period_expressions: [] },
+      financial_read: { intent: "lookup", queries: [{
+        metric: "expense_amount", operation: "value", group_by: [],
+        filters: [{ field: "category", op: "eq", value: "Lazer" }], limit: null,
+        comparison_direction: "any", comparison_baseline: "period", comparison_baseline_window: null,
+        comparison_baseline_expression: null, comparison_target_expression: null,
+      }] },
+    });
+    const reply = await say("e a de lazer");
+    expect(reply.executed_calls?.map((call: any) => call.tool_name)).toEqual(["get_goals_overview"]);
+    expect(reply.executed_calls?.[0]?.args).toMatchObject({ category: "Lazer" });
+    expect(db.runs.at(-1)?.context_layers?.turn_trace?.notes).toContain("goal_meta_read");
+  });
+
+  it("regra pura (M05): só leitura simples de gasto, com 'meta' no pedido e categoria que é nome de UMA meta de gasto", async () => {
+    const { goalReadFromMetaMention } = await import("../../supabase/functions/_shared/agent/core/DialogueState");
+    const catalog = [
+      { id: "g-dizimo", name: "Dizimo", kind: "savings" as const },
+      { id: "csg-mercado", name: "Mercado", kind: "spending" as const },
+    ];
+    const read = (canonical: string, category = "Mercado", over: Record<string, unknown> = {}) => contract({
+      mode: "read", domain: "financial_read", canonical_request: canonical,
+      focus: { category, merchant: null, goal: null, period_expression: null, period_expressions: [] },
+      financial_read: { intent: "lookup", queries: [{
+        metric: "expense_amount", operation: "value", group_by: [],
+        filters: [{ field: "category", op: "eq", value: category }], limit: null, ...over,
+      }] },
+    }) as any;
+    const asGoal = goalReadFromMetaMention(read("Como está a meta de gastos da categoria Mercado?"), catalog);
+    expect(asGoal?.financial_read?.queries[0].metric).toBe("goal_progress");
+    expect(asGoal?.financial_read?.queries[0].filters).toEqual([{ field: "category", op: "eq", value: "Mercado" }]);
+    expect(asGoal?.focus.goal).toBe("Mercado");
+    // Sem "meta" no pedido, é gasto mesmo.
+    expect(goalReadFromMetaMention(read("Quanto gastei com Mercado?"), catalog)).toBeNull();
+    // Categoria sem meta, ou agrupada por mês, fica como está.
+    expect(goalReadFromMetaMention(read("Como está a meta de Transporte?", "Transporte"), catalog)).toBeNull();
+    expect(goalReadFromMetaMention(read("Meta de Mercado mês a mês", "Mercado", { group_by: ["month"] }), catalog)).toBeNull();
+  });
+
   it("desligada: segue como antes (pede esclarecimento)", async () => {
     brain.script = namedAsReference;
     const reply = await say("qual o próximo passo pra eu cumprir a meta de lazer?");

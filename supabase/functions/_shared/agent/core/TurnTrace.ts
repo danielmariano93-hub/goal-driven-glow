@@ -93,6 +93,7 @@ export type TurnTraceNote =
   | "grounding_clarify"
   | "named_goal_reference"
   | "named_goal_next_step"
+  | "goal_meta_read"
   | "no_contract"
   | "provider_recovery"
   | "interpreter_retry";
