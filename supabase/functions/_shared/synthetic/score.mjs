@@ -80,10 +80,26 @@ export function scoreRegistration(expect, state, today) {
   return { verdict: "CORRECT", why: "lançamento certo no banco", categoria: "ok" };
 }
 
+/** Meta nomeada na pergunta final de oferta de próximo passo, quando é exatamente uma das metas da pessoa. */
+export function offerNamedGoal(reply, names) {
+  const sentences = String(reply ?? "").split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  const ask = sentences.reverse().find((x) => /\?$/.test(x));
+  if (!ask || !/pr[oó]ximo passo|quer que eu|posso/i.test(ask)) return null;
+  const hit = (names ?? []).filter((n) => n && fold(ask).includes(fold(n)));
+  return hit.length === 1 ? hit[0] : null;
+}
+
 export function scoreScenario({ expect: rawExpect, replies, state, truth, level, today, known, asked = [], tool_calls = [] }) {
   // Cenário com mensagem condicional: quando o Nino já resolveu na primeira resposta (a condição não disparou e só
   // uma mensagem foi enviada), vale o gabarito de uma mensagem só (`if_single_turn`).
-  const expect = rawExpect?.if_single_turn && asked.length <= 1 ? rawExpect.if_single_turn : rawExpect;
+  let expect = rawExpect?.if_single_turn && asked.length <= 1 ? rawExpect.if_single_turn : rawExpect;
+  // Aceite de uma oferta que já nomeava UMA meta ("Quer que eu defina um próximo passo para a reserva de emergência?" →
+  // "pode fazer"): a pessoa aceitou aquela meta, então a resposta certa fala dela. A mensagem "qual meta" nem chega a ser
+  // enviada, e o gabarito da meta que a bateria escolheria depois deixa de valer.
+  if (rawExpect?.if_offer_names && asked.length === 2) {
+    const offered = offerNamedGoal(replies[0], rawExpect.if_offer_names);
+    if (offered) expect = { kind: "contains", text: [offered], forbid_text: (rawExpect.forbid_text ?? []).filter((n) => fold(n) !== fold(offered)) };
+  }
   const reply = String(replies.at(-1) ?? "");
   // Valor que a própria pessoa digitou ("me empresta 500 reais?") não é valor inventado quando o Nino o repete.
   const typed = new Set((asked.map((t) => (typeof t === "string" ? t : t?.text ?? "")).join(" ").match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => Math.abs(Number(n.replace(/\.(?=\d{3}\b)/g, "").replace(",", ".")))));

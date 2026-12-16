@@ -57,6 +57,22 @@ describe("cenários K: contexto da conversa", () => {
     expect(res.verdict).toBe("MISS");
   });
 
+  it("K03: oferta que já nomeia uma meta e o 'pode fazer' respondido sobre ela é acerto (rodada de 16/12)", async () => {
+    const offerDizimo = "🎯 Lazer em 20% do limite, Alimentação em 60%, Dízimo quase lá.\n\nQuer que eu defina um próximo passo para avançar no Dízimo?";
+    const good = await run("K03", (_t, n) => [offerDizimo, "🎯 Dízimo: faltam R$ 1,00. Separe esse valor hoje."][n - 1]);
+    expect(good.sent).toEqual(["como estão minhas metas?", "pode fazer"]);
+    expect(good.res.verdict).toBe("CORRECT");
+    // Aceitou a oferta do Dízimo e recebeu outra meta: continua errado.
+    const bad = await run("K03", (_t, n) => [offerDizimo, GOOD_LAZER][n - 1]);
+    expect(bad.res.verdict).not.toBe("CORRECT");
+  });
+
+  it("K03: oferta genérica respondida direto, sem perguntar a meta, continua sendo julgada pela meta da bateria", async () => {
+    const { res, sent } = await run("K03", (_t, n) => [SUMMARY_WITH_OFFER, WRONG_ANSWER][n - 1]);
+    expect(sent).toEqual(["como estão minhas metas?", "pode fazer"]);
+    expect(res.verdict).not.toBe("CORRECT");
+  });
+
   it("K01: aceitar a oferta depois de falar de Lazer tem de responder sobre Lazer", async () => {
     const offer = "Lazer está em 20% do limite. Se quiser, eu calculo o próximo passo para a meta de Lazer.";
     const bad = await run("K01", (_t, n) => [offer, WRONG_ANSWER][n - 1]);
