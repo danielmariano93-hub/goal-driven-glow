@@ -72,6 +72,44 @@ function comparisonContract(
 }
 
 /**
+ * `nino_goal_reference.v1` — "faça isso" depois de "transformo em um próximo
+ * passo para a meta": a meta já está no estado, então o contrato é o próximo
+ * passo DESSA meta. Sem meta no estado, não compila (volta ao entendimento normal).
+ */
+export function goalNextStepContract(goal: string): CanonicalConversationTurnContract | null {
+  const name = clean(goal);
+  if (!name) return null;
+  return normalizeConversationTurnContract({
+    version: "conversation_turn_contract.v2",
+    act: "answer",
+    mode: "read",
+    domain: "advisory",
+    canonical_request: `Qual é o próximo passo para a meta de ${name}?`,
+    inherit_focus: true,
+    focus: {
+      category: null,
+      merchant: null,
+      goal: name,
+      period_expression: null,
+      period_expressions: [],
+    },
+    action: null,
+    direct_reply: null,
+    clarification_question: null,
+    resolution: {
+      intent: "resolved",
+      reference: "not_applicable",
+      time: "not_applicable",
+      entity: "resolved",
+      action: "not_applicable",
+    },
+    reference: null,
+    financial_read: null,
+    advisory_kind: "goal_strategy",
+  });
+}
+
+/**
  * Retorna contrato somente quando o estado já determina a operação. Qualquer
  * ação não coberta continua indo para o Conversation Brain — fail closed, sem
  * ampliar escopo por heurística.
@@ -84,6 +122,8 @@ export function structuredContinuationContract(
   switch (action.action_type) {
     case "financial_comparison":
       return comparisonContract(action, memory);
+    case "goal_next_step":
+      return goalNextStepContract(String(action.requested_operation.subject ?? ""));
     default:
       return null;
   }

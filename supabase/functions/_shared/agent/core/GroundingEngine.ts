@@ -39,6 +39,7 @@ function preferredEntity(turn: CanonicalConversationTurnContract, memory: Conver
   const target = turn.reference?.target;
   if (target === "category") return turn.focus.category ?? memory?.active_category ?? null;
   if (target === "merchant") return turn.focus.merchant ?? memory?.active_merchant ?? null;
+  if (target === "goal") return turn.focus.goal ?? null;
   return null;
 }
 

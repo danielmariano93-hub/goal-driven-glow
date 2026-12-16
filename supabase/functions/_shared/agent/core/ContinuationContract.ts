@@ -12,13 +12,17 @@
 // A escrita pendente ganha quando existe: confirmar lançamento nunca pode ser
 // engolido por uma oferta de análise.
 
+import { isGoalNextStepOffer } from "./GoalReference.ts";
+
 export type ContinuationActionType =
   | "financial_comparison"
   | "financial_performance"
   | "detail_breakdown"
   | "simulation"
   | "projection"
-  | "generic_analysis";
+  | "generic_analysis"
+  /** `nino_goal_reference.v1`: "transformo em um próximo passo para a meta" — leva a meta junto. */
+  | "goal_next_step";
 
 export type ContinuationOperation = {
   metric?: string | null;
@@ -80,21 +84,34 @@ function offerSentence(text: string): string {
   return (hit ?? text).replace(/\s+/g, " ").trim().slice(0, 400);
 }
 
+export type ContinuationOfferContext = {
+  /** `goal_reference_v1` ligado para este usuário. */
+  goal_reference?: boolean;
+  /** A meta (uma só) de que o turno tratou; sem ela a oferta fica genérica. */
+  active_goal?: string | null;
+};
+
 /** Detecta uma oferta do Nino na resposta que ele acabou de dar. */
 export function detectContinuationOffer(
   replyText: string | null | undefined,
   now: Date = new Date(),
+  context: ContinuationOfferContext = {},
 ): PendingConversationAction | null {
   const text = String(replyText ?? "");
   if (!text.trim() || !OFFER_RX.test(text)) return null;
   const sentence = offerSentence(text);
-  const action_type = classifyOffer(sentence);
+  const goal = String(context.active_goal ?? "").trim();
+  // A oferta de próximo passo de meta guarda a META como dado estruturado: o
+  // "faça isso" seguinte executa sobre ela, sem depender de reinterpretar a frase.
+  const goalStep = Boolean(context.goal_reference && goal && isGoalNextStepOffer(sentence));
+  const action_type = goalStep ? "goal_next_step" : classifyOffer(sentence);
   const mode = comparisonModeFrom(sentence);
   return {
     action_type,
     requested_operation: {
       metric: /receita|entrada/i.test(sentence) ? "income" : "expense",
       comparison_mode: mode,
+      ...(goalStep ? { subject: goal } : {}),
       restated_request: sentence,
     },
     confirmation_expected: true,
@@ -180,6 +197,10 @@ export function isAffirmativeAnswer(
  */
 export function continuationPrompt(action: PendingConversationAction): string {
   const op = action.requested_operation;
+  // A meta vai escrita no pedido, para qualquer caminho que leia este texto.
+  if (action.action_type === "goal_next_step" && String(op.subject ?? "").trim()) {
+    return `Sim, faça isso: qual é o próximo passo para a meta de ${String(op.subject).trim()}?`;
+  }
   const mode = op.comparison_mode;
   const hint = mode === "SAME_BUSINESS_DAY_INDEX_PREVIOUS_MONTH"
     ? " Use a comparação pelos mesmos dias úteis de cada mês."

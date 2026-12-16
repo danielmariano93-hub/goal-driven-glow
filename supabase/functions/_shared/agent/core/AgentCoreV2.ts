@@ -83,6 +83,8 @@ import { buildFinancialReadContract } from "./FinancialReadContract.ts";
 import { compileFinancialReadFromTurn } from "./TurnContractFinancialAdapter.ts";
 import { verifyFinancialFulfillment } from "./ContractFulfillmentGate.ts";
 import { resolveGroundedComparisonFollowup } from "./GroundedComparisonFollowup.ts";
+import { structuredContinuationContract } from "./StructuredContinuation.ts";
+import { activeGoalFromTurn } from "./GoalReference.ts";
 import { applyImplicitPeriodToClarification, resolveImplicitPeriod } from "./ImplicitPeriodPolicy.ts";
 import { comparablePrevious } from "../../analytics/periodResolver.ts";
 import type { MemoryFact } from "./MemoryStore.ts";
@@ -349,7 +351,12 @@ async function finishV2(args: {
 
   let nextReferences = args.memory?.references ?? [];
   if (args.contract.act === "repair") nextReferences = invalidateReferences(nextReferences);
-  const capturedReferences = captureReferenceObjects(args.tool_calls ?? []);
+  // `nino_goal_reference.v1`: metas viram referência e a oferta de próximo passo guarda a meta.
+  const goalReference = await isEnabled("goal_reference_v1", args.input.user_id).catch(() => false);
+  const activeGoal = goalReference
+    ? activeGoalFromTurn({ focus_goal: args.contract.focus?.goal ?? null, tool_calls: args.tool_calls ?? [] })
+    : null;
+  const capturedReferences = captureReferenceObjects(args.tool_calls ?? [], new Date(), { include_goals: goalReference });
   if (capturedReferences.length) {
     nextReferences = [...nextReferences, ...capturedReferences].slice(-8);
   }
@@ -424,7 +431,7 @@ async function finishV2(args: {
       awaiting: args.reply_kind === "question" && !awaiting
         ? { kind: "brain_clarification" as const, asked_at: new Date().toISOString() }
         : awaiting,
-      pending_conversation_action: detectContinuationOffer(body)
+      pending_conversation_action: detectContinuationOffer(body, new Date(), { goal_reference: goalReference, active_goal: activeGoal })
         ?? (incidentalConversation ? args.memory?.pending_conversation_action ?? null : null),
       conversation_summary: incidentalConversation
         ? args.memory?.conversation_summary ?? null
@@ -602,6 +609,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     ? withoutStaleScope({ ...rawMemory, references: advanceReferences(rawMemory.references ?? []) }, history)
     : rawMemory;
 
+  const goalReferenceEnabled = await isEnabled("goal_reference_v1", input.user_id).catch(() => false);
   const continuation = resolveContinuation({
     text: input.text,
     action: memory?.pending_conversation_action ?? null,
@@ -695,9 +703,16 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
   // Under `v3_first_authority_v1` the order follows the architecture contract:
   // V3 is the only language authority during healthy operation and the closed
   // compiler is consulted exclusively as provider-failure recovery below.
+  // `nino_goal_reference.v1`: aceite de "próximo passo para a meta" com a meta já no estado é
+  // um evento estruturado (contrato fechado). Executa direto sobre a meta guardada, sem
+  // reinterpretar a frase (incidente de 15/12/2026: "Faça isso" virou "qual meta?" e depois outra meta).
+  const structuredGoalContract = goalReferenceEnabled && continuation.continue
+    && continuation.action?.action_type === "goal_next_step"
+    ? structuredContinuationContract(continuation.action, memory)
+    : null;
   const groundedFollowupContract = v3AuthorityEnabled
-    ? (v3FirstEnabled ? null : compileDeterministicConversationTurn({ text: brainText, memory }))
-    : resolveGroundedComparisonFollowup(brainText, memory);
+    ? (structuredGoalContract ?? (v3FirstEnabled ? null : compileDeterministicConversationTurn({ text: brainText, memory })))
+    : (structuredGoalContract ?? resolveGroundedComparisonFollowup(brainText, memory));
   const narrowContract = v3AuthorityEnabled
     ? groundedFollowupContract
     : (groundedFollowupContract ?? resolveNarrowDeterministicTurn(brainText));
@@ -728,7 +743,9 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     ? {
       contract: narrowContract,
       telemetry: {
-        model: v3AuthorityEnabled
+        model: structuredGoalContract
+          ? "deterministic:structured_continuation:goal_next_step"
+          : v3AuthorityEnabled
           ? "deterministic:closed_contract"
           : groundedFollowupContract ? "deterministic:grounded_comparison_followup" : "deterministic",
         provider: null,
@@ -858,6 +875,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     sb, input, brainText, memory, groundedReference: groundedTurn.reference,
     semanticResolutionPath, brainOk: brain.telemetry.ok !== false, fromClosedCompiler: !!narrowContract || !!semanticProviderRecovery,
     durableUserContext, session_id, evidenceCache, advisorEnabled, recentProactive,
+    goalReferenceEnabled,
   };
 
   const steps: CanonicalConversationTurnContract[] = [contract, ...(brain.additional_contracts ?? [])];
@@ -1046,6 +1064,7 @@ type ContractExecutionContext = {
   evidenceCache: ReturnType<typeof createTurnEvidenceCache>;
   advisorEnabled: boolean;
   recentProactive: RecentProactive | null;
+  goalReferenceEnabled?: boolean;
 };
 
 type ToolCallRecord = { tool_name: string; args?: any; result?: any; ok: boolean; error?: string | null };
@@ -1341,7 +1360,7 @@ async function executeContract(
     contract = { ...contract, advisory_kind: LEGACY_ADVISORY_FOR[contract.advisory_kind!] ?? "next_best_action" };
   }
 
-  const advisory = resolveBrainAdvisory(contract);
+  const advisory = resolveBrainAdvisory(contract, { goal_reference: ctx.goalReferenceEnabled === true });
   if (advisory) {
     const advisoryTurn = await executeDeterministicCapability(sb, {
       user_id: input.user_id,
