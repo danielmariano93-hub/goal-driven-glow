@@ -453,6 +453,16 @@ describe("regras do estado (puras)", async () => {
     expect(resolveDialogueTurn({ text: "qual o próximo passo?", state: empty, catalog, hasPendingWrite: false }).type).toBe("none");
   });
 
+  it("oferta aberta sem meta: 'sim' longo que diz uma meta roda o próximo passo dela (M06, prolixo)", () => {
+    const offer = { ...emptyDialogueState(now), pending_offer: { action: { kind: "goal_next_step" as const, goal: null }, offered_at: now.toISOString() } };
+    const text = "Oi Nino, tudo bem? Então, queria saber uma coisa: quero sim, pra meta de dizimo Se puder me explicar direitinho eu agradeço!";
+    expect(resolveDialogueTurn({ text, state: offer, catalog, hasPendingWrite: false }))
+      .toMatchObject({ type: "execute", source: "offer_accepted", action: { goal: { name: "Dizimo" } } });
+    // "não" na mensagem, ou duas metas, deixam para o entendimento normal.
+    expect(resolveDialogueTurn({ text: "não quero, pra meta de dizimo não", state: offer, catalog, hasPendingWrite: false }).type).not.toBe("execute");
+    expect(resolveDialogueTurn({ text: "quero sim, pra dizimo e alimentação", state: offer, catalog, hasPendingWrite: false }).type).not.toBe("execute");
+  });
+
   it("estado de outra versão é descartado", () => {
     expect(normalizeDialogueState({ version: "x", active_goal: { name: "Lazer" } }, now).active_goal).toBeNull();
   });

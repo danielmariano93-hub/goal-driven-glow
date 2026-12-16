@@ -174,6 +174,7 @@ const PLAIN_NEXT_STEP_RX = /\b(?:proximo passo|o que (?:eu )?(?:faco|devo fazer)
 export function asksPlainNextStep(text: string): boolean {
   return PLAIN_NEXT_STEP_RX.test(tokens(text).join(" "));
 }
+const ACCEPT_WORD_RX = /\b(?:sim|quero|pode(?: ser| fazer)?|bora|claro|manda|faz|faca|fechou|beleza)\b/;
 const SWITCH_RX = /^e\s+(?:(?:para|pra|pro|a|o|da|do|na|no|com)\s+)?/;
 
 /**
@@ -222,6 +223,21 @@ export function resolveDialogueTurn(args: {
   ) {
     const goal = state.pending_offer.action.goal ?? (state.active_goal ? stripAt(state.active_goal) : null);
     if (goal) return { type: "execute", action: { ...state.pending_offer.action, goal }, source: "offer_accepted" };
+  }
+
+  // 2c. Oferta de próximo passo aberta e um "sim" longo que diz UMA meta ("Oi, tudo bem? quero sim,
+  // pra meta de mercado, se puder me explicar direitinho"): rodada de 16/12 (M06, prolixo) mandou
+  // essa mensagem ao entendimento livre, que falhou. O "sim" escolhe a meta citada.
+  if (
+    state.pending_offer
+    && state.pending_offer.action.kind === "goal_next_step"
+    && ACCEPT_WORD_RX.test(folded)
+    && !/\bnao\b/.test(folded)
+  ) {
+    const named = goalsNamedIn(text, catalog);
+    if (named.length === 1) {
+      return { type: "execute", action: { ...state.pending_offer.action, goal: named[0] }, source: "offer_accepted" };
+    }
   }
 
   // 3. "E para alimentação?" logo depois de um próximo passo: mesma intenção, outra meta.
