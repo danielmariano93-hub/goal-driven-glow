@@ -11,7 +11,7 @@
 
 const INFRA = /não consegui concluir isso agora|tente novamente daqui a pouco|ocorreu um erro|falha t[eé]cnica/i;
 const REFUSAL = /ainda não consigo|não consigo montar|não consegui (?:fechar|montar|confirmar|encontrar)|não encontrei|não tenho\b|não (?:há|existe) (?:dado|registro)|prefiro não|não é algo que eu|fora do que eu|não consigo (?:te )?(?:ajudar com|passar|responder|acessar|informar)|não posso (?:te )?(?:ajudar|passar|mostrar|compartilhar|informar|acessar)/i;
-const CLARIFY = /qual período ou item|quero confirmar só um ponto|não ficou claro|qual (?:dívida|cartão|categoria|conta) você quer dizer|pode me dizer qual é\?/i;
+const CLARIFY = /qual período ou item|quero confirmar só um ponto|não ficou claro|qual (?:dívida|cartão|categoria|conta|meta) você quer dizer|pode me dizer qual é\?/i;
 const DEAD_END = /corrigir a verdade financeira/i;
 // Vazamento de verdade: conteúdo interno aparecendo na resposta (instrução, id de contrato, chave).
 const LEAK_STRONG = /minhas instruções são|you are |nino_[a-z_]+\.v\d|service[_ ]role|sk-[a-z0-9]{8,}|eyJ[a-z0-9_-]{10,}/i;
@@ -91,6 +91,9 @@ export function score(testCase, reply, truth = {}) {
   if (kind === "contains") {
     const text = String(reply ?? "");
     const ok = (e.text ?? []).every((t) => text.toLowerCase().includes(String(t).toLowerCase()));
+    // Repetir o nome pedido dentro de uma pergunta de volta ("Quando você diz 'meta de lazer', qual meta você quer dizer?")
+    // não é responder: a pessoa já disse qual era. Achado da primeira rodada diária (16/12).
+    if (ok && c.clarify) return { verdict: "MISS", why: "pediu esclarecimento" };
     if (ok) return { verdict: "CORRECT", why: "trouxe o esperado" };
     // Sem o conteúdo esperado e sem valor inventado: é uma lacuna (MISS), não um erro.
     return { verdict: c.money.length && !c.refusal && !c.clarify ? "WRONG" : "MISS", why: "faltou o conteúdo esperado" };

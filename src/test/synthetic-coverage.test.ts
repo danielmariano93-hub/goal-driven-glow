@@ -45,6 +45,20 @@ describe("cenários de metas por nome (falha real de 15/12)", () => {
     expect(res.verdict).toBe("CORRECT");
   });
 
+  it("perguntar de volta repetindo o nome da meta não conta como resposta (achado da 1ª rodada diária)", () => {
+    const M02 = SCENARIOS.find((s: any) => s.id === "M02");
+    const ask = "🎯 Quando você diz “meta de lazer”, qual meta você quer dizer?";
+    const res = scoreScenario({ expect: M02.expect(gastador.ctx), replies: [ask], state: { txs: [] }, truth: gastador.truth, level: M02.level, today: "2026-12-15", known: gastador.known, asked: M02.turns(gastador.ctx) });
+    expect(res.verdict).toBe("MISS");
+    expect(res.why).toBe("pediu esclarecimento");
+  });
+
+  it("o relatório mostra a fala que falhou, não a abertura da conversa", () => {
+    const row = { scenario_id: "M01", area: "metas_nome", verdict: "WRONG", why: "x", turns: ["como estão minhas metas?", "próximo passo da meta de lazer"] };
+    const t = buildWeeklyReport({ summary: { total: 1, ok: 0, ok_rate: 0, wrong: 1, infra: 0, by: { WRONG: 1 } }, results: [row] });
+    expect(t).toContain("ex.: “próximo passo da meta de lazer”");
+  });
+
   it("a família M entra no plano para os perfis certos", () => {
     const plan = buildPlan({ only: ["M01", "M02", "M03", "M04", "M05", "M06", "M07"] }, ref);
     const personas = new Set(plan.map((d: any) => d.persona_id));
