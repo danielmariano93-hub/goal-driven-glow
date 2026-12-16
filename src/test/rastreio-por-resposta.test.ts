@@ -229,6 +229,28 @@ describe("rastreio de cada resposta (nino_turn_trace.v1)", () => {
   });
 });
 
+describe("rastreio com o estado da conversa ligado", () => {
+  it("quando o estado decide antes da IA, o rastreio mostra o caminho do estado e não grava instrução da IA", async () => {
+    flags.on = new Set(["v3_first_authority_v1", "conversation_state_v1"]);
+    brain.script = () => contract({
+      mode: "converse", domain: "conversation", act: "answer", advisory_kind: null,
+      direct_reply: "Você usou 66% do limite. Se quiser, eu calculo o próximo passo para a meta de Alimentação.",
+      resolution: { intent: "resolved", reference: "not_applicable", time: "not_applicable", entity: "not_applicable", action: "not_applicable" },
+    });
+    await say("Como está a meta de alimentação?");
+    expect(lastRun().route_reason).toBe("interpreter:ia-falsa");
+    const callsBefore = brain.calls.length;
+    await say("Faça isso");
+    const run = lastRun();
+    expect(brain.calls.length).toBe(callsBefore);
+    expect(run.route_reason).toMatch(/^deterministic:dialogue_state:/);
+    expect(run.intent_requested).toBe("read:advisory:goal_strategy");
+    expect(run.context_layers.turn_trace.requested.focus.goal).toBe("Alimentação");
+    expect(run.context_layers.turn_trace.interpreter_called).toBe(false);
+    expect(run.system_prompt_chars).toBeNull();
+  });
+});
+
 describe("regras puras do rastreio", () => {
   it("rótulo de intenção usa modo, domínio e tipo; leitura financeira usa operação/métrica", () => {
     expect(intentLabel(null)).toBeNull();
