@@ -6,6 +6,7 @@
 // meaning or invoke a second classifier.
 // deno-lint-ignore-file no-explicit-any
 
+import { textFingerprint } from "../core/TurnTrace.ts";
 import { callStructuredFunction } from "../../ai-structured.ts";
 import { resolveAiProvider, type AiProviderConfig, type AiProviderName } from "../../ai-runtime.ts";
 import { ACTION_KINDS } from "../core/ActionIR.ts";
@@ -533,6 +534,15 @@ export function normalizeSemanticInterpreterV3Output(raw: unknown): TurnSpecV3 |
 
 /** Por que a última saída foi recusada (nomes de campo apenas). */
 export function lastNormalizeFailure(): string | null { return normalizeFailure; }
+
+/**
+ * Tamanho e impressão digital da instrução fixa do interpretador (`nino_turn_trace.v1`).
+ * Cada resposta grava qual versão da instrução estava valendo; quando o texto muda,
+ * a impressão muda e dá para separar o antes e o depois de uma mudança de instrução.
+ */
+export function semanticInterpreterV3PromptInfo(): { chars: number; fingerprint: string } {
+  return { chars: SYSTEM.length, fingerprint: textFingerprint(SYSTEM) };
+}
 
 function normalizeTurn(raw: unknown): TurnSpecV3 | null {
   const value = raw as any;
