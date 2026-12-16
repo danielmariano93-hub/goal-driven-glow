@@ -112,6 +112,8 @@ import {
   composeConversationalReply, type ComposeKind, type ComposeResult,
 } from "../v3/ConversationalComposerV3.ts";
 import { executeAdvisorReasoning, isAdvisorReasoningKind } from "../v3/AdvisorReasoningV3.ts";
+import { semanticInterpreterV3PromptInfo } from "../v3/SemanticInterpreterV3.ts";
+import { turnTraceColumns, type TurnTraceState } from "./TurnTrace.ts";
 import { executeSpendingGoalAdvice } from "./SpendingGoalTools.ts";
 import { executeCategoryReading, executePeriodReview, reviewPeriodFor } from "../v3/PeriodReviewV3.ts";
 import {
@@ -286,6 +288,12 @@ async function enqueueIfNeeded(sb: any, input: HandleTurnInput, body: string): P
   });
 }
 
+/**
+ * Rastreio do turno (`nino_turn_trace.v1`): o que a IA entendeu e por qual caminho,
+ * guardado por mensagem e lido ao gravar o agent_runs. Só registra; não muda a resposta.
+ */
+const TURN_TRACES = new WeakMap<HandleTurnInput, TurnTraceState & { prompt: { chars: number; fingerprint: string } | null }>();
+
 async function recordV2Run(args: {
   sb: any;
   input: HandleTurnInput;
@@ -302,6 +310,7 @@ async function recordV2Run(args: {
   tools?: string[];
   error?: string | null;
   diagnostics?: Record<string, unknown> | null;
+  trace?: ReturnType<typeof turnTraceColumns> | null;
 }): Promise<string | undefined> {
   try {
     const now = new Date().toISOString();
@@ -333,9 +342,11 @@ async function recordV2Run(args: {
       ...stageTimings(Date.now() - args.started_at, args.llm_ms),
       error_sanitized: args.error ?? null,
       error_masked: args.error ?? null,
+      ...(args.trace?.columns ?? {}),
       context_layers: {
         ...runtimeContext(`conversation_brain:${args.contract.mode}`),
         ...(args.diagnostics ? { semantic_execution: args.diagnostics } : {}),
+        ...(args.trace ? { turn_trace: args.trace.context } : {}),
       },
     }).select("id").maybeSingle();
     if (error) {
@@ -371,7 +382,7 @@ async function finishV2(args: {
   result?: unknown;
   session_id?: string;
   tools?: string[];
-  tool_calls?: Array<{ tool_name: string; args?: any; result?: any; ok: boolean; error?: string | null }>;
+  tool_calls?: Array<{ tool_name: string; args?: any; result?: any; ok: boolean; error?: string | null; duration_ms?: number }>;
   error?: string | null;
   memory?: ConversationMemory | null;
   topic_repo?: TopicRepository | null;
@@ -501,6 +512,16 @@ async function finishV2(args: {
   }
 
   await enqueueIfNeeded(args.sb, args.input, body);
+  const turnTrace = TURN_TRACES.get(args.input) ?? null;
+  const trace = turnTraceColumns({
+    trace: turnTrace,
+    served: args.contract,
+    reply_kind: args.reply_kind,
+    model: args.model,
+    path: args.path,
+    tool_calls: args.tool_calls,
+    prompt: turnTrace?.prompt ?? null,
+  });
   const run_id = await recordV2Run({
     sb: args.sb, input: args.input, contract: args.contract,
     started_at: args.started_at, tokens_in: args.tokens_in, tokens_out: args.tokens_out,
@@ -510,6 +531,7 @@ async function finishV2(args: {
     diagnostics: dialogue
       ? { ...(args.diagnostics ?? {}), dialogue_state: { mode: dialogue.mode, ...dialogueTrace(dialogue.state, dialogue.resolution) } }
       : args.diagnostics,
+    trace,
   });
 
   await learnFromTurn(args.sb, {
@@ -641,7 +663,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
         tokens_in: 0, tokens_out: 0, session_id,
         result: (okCall as any).result ?? null,
         tools: [String(canonicalRead.required_tool)],
-        tool_calls: (readTurn.toolCalls ?? []).map((call: any) => ({ tool_name: call.tool_name, args: call.args, result: call.result, ok: call.ok })),
+        tool_calls: (readTurn.toolCalls ?? []).map((call: any) => ({ tool_name: call.tool_name, args: call.args, result: call.result, ok: call.ok, duration_ms: callDurationMs(call) })),
       });
     }
   }
@@ -931,6 +953,18 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     ? "deterministic_tool"
     : "llm";
 
+  TURN_TRACES.set(input, {
+    requested: brain.contract,
+    route: narrowContract ? (brain.telemetry.model ?? null) : `interpreter:${brain.telemetry.model ?? "unknown"}`,
+    interpreter_called: !narrowContract,
+    notes: [
+      ...(interpreterRetried ? ["interpreter_retry" as const] : []),
+      ...(semanticProviderRecovery ? ["provider_recovery" as const] : []),
+      ...(brain.contract ? [] : ["no_contract" as const]),
+    ],
+    prompt: narrowContract ? null : semanticInterpreterV3PromptInfo(),
+  });
+
   if (!brain.contract) {
     const reply = "Não consegui interpretar essa mensagem com segurança. Pode reformular o pedido em uma frase?";
     const failureContract = runtimeFailureContract(reply);
@@ -951,6 +985,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
 
   const groundedTurn = groundTurnContract(contract, memory);
   if (!groundedTurn.ok) {
+    TURN_TRACES.get(input)?.notes.push("grounding_clarify");
     return await finishV2({
       sb, input, contract,
       reply: groundedTurn.clarification ?? "Pode me dizer a que você está se referindo?",
@@ -1171,7 +1206,13 @@ type ContractExecutionContext = {
   goalReferenceEnabled?: boolean;
 };
 
-type ToolCallRecord = { tool_name: string; args?: any; result?: any; ok: boolean; error?: string | null };
+type ToolCallRecord = { tool_name: string; args?: any; result?: any; ok: boolean; error?: string | null; duration_ms?: number };
+
+/** Tempo da ferramenta, quando ela informou (rastreio `nino_turn_trace.v1`). */
+function callDurationMs(call: unknown): number | undefined {
+  const ms = Number((call as { duration_ms?: unknown } | null)?.duration_ms);
+  return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
+}
 
 type TurnExecution = {
   contract: CanonicalConversationTurnContract;
@@ -1351,6 +1392,7 @@ async function executeContract(
     }
     const calls = outcome.tool_calls.map((call) => ({
       tool_name: call.tool_name, args: call.args, result: call.result, ok: call.ok,
+      duration_ms: callDurationMs(call),
     }));
     const asksQuestion = !outcome.ok && /\?\s*$/.test(outcome.reply.trim());
     return {
@@ -1412,6 +1454,7 @@ async function executeContract(
     }).catch(() => null);
     const calls = (review?.tool_calls ?? []).map((call) => ({
       tool_name: call.tool_name, args: call.args, result: call.result, ok: call.ok,
+      duration_ms: callDurationMs(call),
     }));
     if (!review?.ok) {
       return {
@@ -1494,6 +1537,7 @@ async function executeContract(
           args: call.args,
           result: call.result,
           ok: call.ok === true,
+          duration_ms: callDurationMs(call),
         })),
         error: advisoryTurn.finish === "tool_error"
           ? String(toolCalls.find((call: any) => call.ok === false)?.error ?? "advisory_engine_error")
@@ -1801,6 +1845,7 @@ async function executeContract(
     args: call.args,
     result: call.result,
     ok: call.ok === true,
+    duration_ms: callDurationMs(call),
   }));
 
   // "Onde mais gastei?": o ranking ganha leitura de assessor (peso de cada
