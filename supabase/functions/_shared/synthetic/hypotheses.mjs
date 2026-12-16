@@ -111,7 +111,17 @@ export function validateHypothesis(h, ref) {
     const categories = [...new Set((Array.isArray(tx.categories) ? tx.categories : []).map((x) => byFold.get(fold(x))).filter(Boolean))].slice(0, 4);
     if (!categories.length) return { ok: false, why: "registro sem categoria aceitável" };
     expect = { kind: "registration", tx: { type: tx.type, amount, day: Number(tx.day ?? 0), categories } };
-  } else expect = { kind };
+  } else {
+    // "refuse" é para o que não existe nos dados. Se a conversa cita uma meta, hábito, investimento ou dívida que a persona
+    // tem, recusar seria a resposta errada, e o teste reprovaria uma resposta certa.
+    if (kind === "refuse") {
+      const said = ` ${fold(turns.join(" ")).replace(/[^a-z0-9 ]/g, " ")} `;
+      const owned = [...v.goals, ...v.spending_goals, ...v.habits, ...v.investments, ...v.debts]
+        .map((n) => fold(n).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim()).filter((n) => n.length >= 3);
+      if (owned.some((n) => said.includes(` ${n} `))) return { ok: false, why: "pede recusa sobre algo que existe nos dados da persona" };
+    }
+    expect = { kind };
+  }
   const row = {
     persona_id, area, turns, expect,
     source: ["falha_real", "variacao_de_falha"].includes(h.source) ? h.source : "gerada",

@@ -24,6 +24,11 @@ describe("hipóteses do dia: a IA propõe, a régua vem dos dados da persona", (
     expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["paguei a conta de luz hoje"], expect: { kind: "registration", tx: { type: "expense", amount: 130, day: 0, categories: ["Serviços"] } } }, ref)).toMatchObject({ ok: false });
     expect(validateHypothesis({ persona_id: "ninguem", turns: ["oi"], expect: { kind: "chat" } }, ref)).toMatchObject({ ok: false });
   });
+  it("não aceita pedir recusa sobre uma meta que a persona tem (caso real da rodada de 16/12)", () => {
+    expect(validateHypothesis({ persona_id: "poupador", turns: ["E qual seria o próximo passo pra meta de apartamento?"], expect: { kind: "refuse" } }, ref))
+      .toMatchObject({ ok: false, why: expect.stringContaining("existe") });
+    expect(validateHypothesis({ persona_id: "poupador", turns: ["e o próximo passo pra meta da viagem?"], expect: { kind: "refuse" } }, ref)).toMatchObject({ ok: true });
+  });
   it("mês vira marcador: a mesma hipótese continua certa nos meses seguintes", () => {
     const v: any = validateHypothesis({ persona_id: "clt_estavel", area: "gasto_mes", turns: ["quanto saiu em {M1} no total?"], expect: { kind: "numbers", keys: ["exp:M1"] } }, ref);
     expect(v.ok).toBe(true);
