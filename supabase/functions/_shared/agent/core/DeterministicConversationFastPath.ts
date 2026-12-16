@@ -222,7 +222,11 @@ function goalFastPath(input: DeterministicFastPathInput): CanonicalConversationT
   const vals = amounts(text);
 
   if (/\b(?:quais?|mostra|liste|listar)\b.*\bmetas?\b/.test(t)
-    || /\bmetas?\b.*\b(?:quanto\s+falta|progresso|andamento)\b/.test(t)) {
+    || /\bmetas?\b.*\b(?:quanto\s+falta|progresso|andamento)\b/.test(t)
+    // "Nino, me diga também como está minhas metas" (16/12/2026): sem esta forma, quando o
+    // interpretador semântico falhava, a recuperação não reconhecia a pergunta e o Nino
+    // respondia "não consegui processar". Só a visão geral (termina em "metas").
+    || /\bcomo\s+(?:estao|esta|andam|anda|vao|vai)\s+(?:as\s+)?(?:minhas\s+)?metas(?:\s+(?:hoje|agora|ate\s+agora|do\s+mes|deste\s+mes|neste\s+mes|este\s+mes))?[\s?!.]*$/.test(t)) {
     return readContract({ text, metric: "goal_progress" });
   }
 

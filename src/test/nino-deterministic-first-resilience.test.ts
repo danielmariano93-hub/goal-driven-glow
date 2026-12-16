@@ -124,6 +124,28 @@ describe("Nino deterministic-first — sem gastar quota em intenção inequívoc
     expect(turn?.financial_read?.queries[0]).toMatchObject({ metric: "goal_progress", operation: "value" });
   });
 
+  // 16/12/2026: as duas leituras da IA falharam nesta frase e a recuperação não a reconhecia,
+  // então o Nino respondeu "não consegui processar".
+  it.each([
+    "Nino, me diga também como está minhas metas",
+    "Como estão minhas metas?",
+    "como andam as metas deste mês",
+    "como vão minhas metas hoje?",
+  ])("recupera a visão geral das metas quando a IA falha: %s", (text) => {
+    const turn = compile(text);
+    expect(turn?.financial_read?.queries[0]).toMatchObject({ metric: "goal_progress", operation: "value" });
+    expect(turn?.financial_read?.queries[0]?.filters ?? []).toEqual([]);
+  });
+
+  it.each([
+    "como está minha meta de viagem?",
+    "como estão minhas metas de viagem e de reserva?",
+  ])("não troca uma meta específica pela visão geral: %s", (text) => {
+    const turn = compile(text);
+    const q = turn?.financial_read?.queries[0];
+    expect(q?.metric === "goal_progress" && !(q?.filters ?? []).length).toBe(false);
+  });
+
   it("cria meta + aporte inicial em uma única ação atômica", () => {
     const turn = compile("Cria uma meta Reserva de Emergência de R$20 mil e já coloca R$500 nela");
     expect(turn?.action).toMatchObject({
