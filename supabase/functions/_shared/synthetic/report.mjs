@@ -31,7 +31,50 @@ export function groupFailures(results) {
  * @param {string} a.dateLabel data da rodada, ex.: "18/11"
  * @param {string} a.runId id da rodada
  */
-export function buildWeeklyReport({ summary, results = [], previous = null, capped = false, plannedTotal, dateLabel, runId }) {
+/** Nome em português das ferramentas que mais aparecem no uso real (o resto sai com o nome técnico). */
+const TOOL_LABEL = {
+  get_goal_strategy: "próximo passo / plano de uma meta",
+  get_category_goal_strategy: "plano de uma meta de gasto",
+  get_goals_overview: "resumo das metas",
+  get_goal_month_result: "fechamento das metas do mês",
+  analyze_spending: "gastos por período",
+  compare_periods: "comparação de períodos",
+  get_financial_snapshot: "resumo financeiro",
+  list_period_transactions: "lista de lançamentos",
+  create_transaction_draft: "registrar lançamento",
+  forecast_month_close: "projeção do fim do mês",
+  project_goal_completion: "projeção de meta",
+  get_next_best_action: "próxima melhor ação",
+  list_habits: "hábitos",
+};
+export const toolLabel = (t) => TOOL_LABEL[t] ?? t;
+
+/**
+ * O que clientes usaram e a bateria não testou na janela. `rows`: [{ user_id, tools_used }] do agent_runs;
+ * `syntheticIds`: contas de teste. Devolve [{ tool, real }] em ordem de uso real. Só nomes de ferramenta, nenhum texto.
+ */
+export function toolCoverageGaps(rows = [], syntheticIds = []) {
+  const syn = new Set(syntheticIds);
+  const real = new Map(), tested = new Set();
+  for (const r of rows) {
+    for (const t of Array.isArray(r.tools_used) ? r.tools_used : []) {
+      if (syn.has(r.user_id)) tested.add(t);
+      else real.set(t, (real.get(t) ?? 0) + 1);
+    }
+  }
+  return [...real.entries()].filter(([t]) => !tested.has(t)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tool, n]) => ({ tool, real: n }));
+}
+
+/**
+ * Rodada diária fica em silêncio quando está tudo bem (o relatório fica salvo no painel). Manda quando há resposta errada,
+ * falha interna, acerto abaixo de 90% ou algo que clientes usam e a bateria não cobre. A semanal/manual sempre manda.
+ */
+export function shouldSendReport(summary, { quiet = false, gaps = [] } = {}) {
+  if (!quiet) return true;
+  return Number(summary?.wrong ?? 0) > 0 || Number(summary?.infra ?? 0) > 0 || Number(summary?.ok_rate ?? 1) < 0.9 || gaps.length > 0;
+}
+
+export function buildWeeklyReport({ summary, results = [], previous = null, capped = false, plannedTotal, dateLabel, runId, gaps = [], coverage = false }) {
   const total = Number(summary?.total ?? results.length);
   const wrong = Number(summary?.wrong ?? 0);
   const infra = Number(summary?.infra ?? 0);
@@ -40,7 +83,7 @@ export function buildWeeklyReport({ summary, results = [], previous = null, capp
   const lines = [];
   const head = `Relatório dos testes do Nino${dateLabel ? ` (${dateLabel})` : ""}`;
   lines.push(head);
-  lines.push(`${plural(total, "conversa simulada", "conversas simuladas")}, sorteadas entre perfis, assuntos e jeitos de escrever${capped && plannedTotal ? ` (parei em ${total} de ${plannedTotal} por atingir o limite de custo)` : ""}.`);
+  lines.push(`${plural(total, "conversa simulada", "conversas simuladas")}, ${coverage ? "passando por todos os assuntos antes de repetir (primeiro os que falharam e os testados há mais tempo)" : "sorteadas entre perfis, assuntos e jeitos de escrever"}${capped && plannedTotal ? ` (parei em ${total} de ${plannedTotal} por atingir o limite de custo)` : ""}.`);
 
   if (wrong === 0 && infra === 0) {
     lines.push("", `Nenhuma resposta errada. ${pct(rate)}% das conversas foram certas.`);
@@ -71,10 +114,14 @@ export function buildWeeklyReport({ summary, results = [], previous = null, capp
   if (infra) extra.push(`${plural(infra, "falha interna", "falhas internas")} (a resposta nem chegou a ser avaliada)`);
   if (extra.length) lines.push("", `Também: ${extra.join("; ")}.`);
 
+  if (gaps.length) {
+    lines.push("", `Clientes usaram e a bateria não testou: ${gaps.slice(0, 4).map((g) => `${toolLabel(g.tool)} (${g.real}x)`).join("; ")}. Vale criar cenário para isso.`);
+  }
+
   if (groups.length) {
     lines.push("", `Para corrigir, me peça: "corrigir ${groups.slice(0, 3).map((x) => x.id).join(", ")}".`);
   } else if (!extra.length) {
-    lines.push("", "Nada para corrigir nesta semana.");
+    lines.push("", "Nada para corrigir nesta rodada.");
   }
   if (runId) lines.push(`Detalhes: Admin > Qualidade das respostas, rodada ${String(runId).slice(0, 8)}.`);
   let text = lines.join("\n");
@@ -84,5 +131,5 @@ export function buildWeeklyReport({ summary, results = [], previous = null, capp
 
 /** Mensagem curta para a rodada que não terminou. */
 export function buildFailureReport({ dateLabel, why }) {
-  return [`Relatório dos testes do Nino${dateLabel ? ` (${dateLabel})` : ""}`, "", "A rodada semanal não terminou.", `Motivo: ${clip(why, 160) || "falha desconhecida"}.`, "Os testes não rodaram por inteiro; vale abrir Admin > Qualidade das respostas e rodar de novo."].join("\n");
+  return [`Relatório dos testes do Nino${dateLabel ? ` (${dateLabel})` : ""}`, "", "A rodada de testes não terminou.", `Motivo: ${clip(why, 160) || "falha desconhecida"}.`, "Os testes não rodaram por inteiro; vale abrir Admin > Qualidade das respostas e rodar de novo."].join("\n");
 }

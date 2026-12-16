@@ -81,23 +81,24 @@ export function SyntheticRunPanel() {
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={autoOn} onChange={(e) => setAutoOn(e.target.checked)} />Rodar sozinho</label>
           <label className="text-xs">Quando
             <select className="mt-1 block rounded-lg border bg-background p-2 text-sm" value={kind} onChange={(e) => setKind(e.target.value as ScheduleKind)} disabled={!autoOn}>
+              <option value="daily">Todo dia (passando por todos os assuntos)</option>
               <option value="weekly">Toda semana (sorteando conversas)</option>
               <option value="interval">A cada tantas horas (bateria completa)</option>
             </select>
           </label>
-          {kind === "weekly" ? (
+          {kind !== "interval" ? (
             <>
-              <label className="text-xs">Dia
+              {kind === "weekly" && <label className="text-xs">Dia
                 <select aria-label="Dia da semana" className="mt-1 block rounded-lg border bg-background p-2 text-sm" value={dow} onChange={(e) => setDow(Number(e.target.value))} disabled={!autoOn}>
                   {DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
                 </select>
-              </label>
+              </label>}
               <label className="text-xs">Hora (Brasília)
                 <select aria-label="Hora" className="mt-1 block rounded-lg border bg-background p-2 text-sm" value={hour} onChange={(e) => setHour(Number(e.target.value))} disabled={!autoOn}>
                   {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, "0")}h</option>)}
                 </select>
               </label>
-              <label className="text-xs">Conversas sorteadas
+              <label className="text-xs">{kind === "daily" ? "Conversas por dia" : "Conversas sorteadas"}
                 <input aria-label="Conversas sorteadas" type="number" min={20} max={600} step={10} className="mt-1 block w-24 rounded-lg border bg-background p-2 text-sm" value={sample} onChange={(e) => setSample(Number(e.target.value))} disabled={!autoOn} />
               </label>
               <label className="text-xs">Limite de custo (tokens)

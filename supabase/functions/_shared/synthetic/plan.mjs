@@ -156,3 +156,57 @@ export async function executeConversation({ desc, ref, io, gov }) {
   const res = scoreScenario({ expect: sc.expect(c.ctx), replies, state: { txs }, truth: c.truth, level: sc.level, today: ymd(ref), known: c.known, asked: sent, tool_calls: toolCalls });
   return { ...base, ...res, layers: { ...res.layers, ...(degradedTurns ? { provedor: "degradado" } : {}), ...(backupTurns ? { ia: "reserva" } : {}), ...(varied ? { variacao: "ia" } : {}) }, state: txs, turns: sent, replies, latency_ms: ninoMs, wall_ms: Date.now() - t0, tokens, degraded: degradedTurns, backup: backupTurns };
 }
+
+/**
+ * Ordem de prioridade dos cenários para a rodada por cobertura. Vem do histórico (sem texto de ninguém, só id e veredito):
+ *   1. cenários cujo teste mais recente falhou (mais falhas primeiro): conferem se a correção segurou;
+ *   2. cenários que nunca rodaram ou rodaram há mais tempo: todo assunto volta a ser testado em poucos dias;
+ *   3. o resto, na ordem do arquivo.
+ * `recent`: [{ scenario_id, verdict, at }] das últimas semanas. `ids`: cenários que existem hoje.
+ */
+export function coveragePriority(recent = [], ids = []) {
+  const exists = new Set(ids);
+  const bad = (v) => v === "WRONG" || v === "MISS";
+  const fails = new Map(), last = new Map(), lastBad = new Map();
+  for (const r of recent) {
+    if (!exists.has(r.scenario_id)) continue;
+    const at = Date.parse(r.at ?? "") || 0;
+    if (at >= (last.get(r.scenario_id) ?? -1)) { last.set(r.scenario_id, at); lastBad.set(r.scenario_id, bad(r.verdict)); }
+    if (bad(r.verdict)) fails.set(r.scenario_id, (fails.get(r.scenario_id) ?? 0) + 1);
+  }
+  // Só continua na frente quem falhou no teste mais recente: depois de passar, volta para a fila normal.
+  const failing = [...fails.entries()].filter(([id]) => lastBad.get(id)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id);
+  const isFailing = new Set(failing);
+  const rest = ids.filter((id) => !isFailing.has(id)).sort((a, b) => (last.get(a) ?? -1) - (last.get(b) ?? -1));
+  return [...failing, ...rest];
+}
+
+/**
+ * Sorteio por cobertura: em vez de sortear `sample` conversas soltas entre ~4 mil combinações (e deixar assuntos inteiros
+ * sem teste na semana), passa por TODOS os cenários antes de repetir um. A ordem dos cenários segue `priority`; para cada
+ * cenário, a combinação de perfil e jeito de escrever é sorteada com a semente (muda a cada rodada).
+ */
+export function coveragePlan(plan, { sample, seed, priority = [] } = {}) {
+  const rnd = seededRandom(seed ?? 1);
+  const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const by = new Map();
+  for (const d of plan) (by.get(d.scenario_id) ?? by.set(d.scenario_id, []).get(d.scenario_id)).push(d);
+  for (const [id, list] of by) by.set(id, shuffle(list));
+  const ranked = priority.filter((id) => by.has(id));
+  const order = [...ranked, ...shuffle([...by.keys()].filter((id) => !ranked.includes(id)))];
+  const n = Number(sample);
+  const limit = Number.isFinite(n) && n > 0 ? n : plan.length;
+  const out = [];
+  for (let pass = 0; out.length < limit; pass++) {
+    let added = 0;
+    for (const id of order) {
+      const item = by.get(id)[pass];
+      if (!item) continue;
+      out.push(item);
+      added++;
+      if (out.length >= limit) break;
+    }
+    if (!added) break;
+  }
+  return out;
+}

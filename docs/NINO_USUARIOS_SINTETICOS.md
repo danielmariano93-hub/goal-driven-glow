@@ -41,6 +41,17 @@ A rodada automática agora é **semanal**: por padrão, **todo domingo às 3h (B
 - **Como pedir a correção:** o relatório lista os cenários (ex.: Q17). Peça "corrigir Q17" e a conversa completa de cada falha está em `synthetic_results` da rodada citada.
 - **Limite honesto:** o sorteio varia perfil, assunto e escrita, mas o usuário ainda é roteirizado (as falas vêm de `scenarios.mjs`). Conversas livres com um cliente simulado por IA e juiz de IA são a fase seguinte.
 
+## Rodada diária por cobertura (16/12/2026)
+Gatilho: em 15/12, "me traga uma sugestão de próximo passo objetivo para a meta de lazer" respondeu sobre a meta "Dizimo", com a mesma linha repetida com valores diferentes. Nenhum teste pegou: metas pedidas pelo nome nunca tinham sido testadas, e a ferramenta da estratégia de meta (`get_goal_strategy`) foi usada por clientes e nenhuma vez pela bateria.
+- **Por que a semanal cortava:** não era o provedor. A rodada parava no teto de custo do próprio teste (`token_cap` 800 mil; ~14 mil tokens por conversa ⇒ ~57 conversas). Na rodada de 15/12 o pico foi 129 mil tokens/min e ~20 chamadas/min, com **0** respostas 429/limite nos logs; nos 30 dias de `agent_runs`, 0 limites. O limite exato da conta só aparece no console do Groq (página Limits); o Nino ainda não guarda os cabeçalhos `x-ratelimit-*`.
+- **Agenda nova (`schedule_kind = 'daily'`):** todo dia às 3h (Brasília), 40 conversas (~560 mil tokens, ~12 min sob o regulador de 120 mil/min). `strategy = 'coverage'`: `coveragePlan` passa por **todos** os cenários antes de repetir um; `coveragePriority` põe na frente quem falhou no teste mais recente e depois quem está há mais tempo sem teste (só id, veredito e data de `synthetic_results`, 21 dias). Com ~130 cenários, a bateria inteira roda a cada 3 a 4 dias, cada vez com outro perfil e outro jeito de escrever. Custo estimado: ~US$ 0,017 por conversa ⇒ ~US$ 4,80 por semana.
+- **Relatório silencioso (`report_quiet`):** a diária só manda WhatsApp quando há resposta errada, falha interna, acerto abaixo de 90% ou ferramenta usada por clientes e não testada; o texto fica sempre salvo no painel.
+- **Hipóteses novas a partir do uso real:** ao fechar, o worker compara as ferramentas que clientes usaram nos últimos 7 dias (`agent_runs.tools_used`, só nomes) com as que a bateria exercitou. O que faltar entra no relatório ("Clientes usaram e a bateria não testou: … Vale criar cenário para isso.") e em `summary.coverage_gaps`.
+- **Família M (metas pelo nome, `area = metas_nome`):** M01 repete a conversa real (resumo das metas → próximo passo da meta de lazer); M02–M07 cobrem pergunta direta, meta de reserva pelo nome, troca de meta no seguimento ("e a de alimentação?"), "quero sim, pra meta de X" e "me dá um próximo passo pra ela". O perfil `gastador_lazer` espelha a conta real: meta de reserva "Dízimo" e metas de gasto Alimentação e Lazer.
+- **Checagens de coerência (`score.mjs`):** `forbid_text` reprova (WRONG) quando outra meta aparece antes da pedida ou a pedida nem aparece (citar a outra depois é aceito); `repeatedLines` marca MISS quando a mesma linha se repete mudando só o valor em reais. A resposta real de 15/12 é reprovada pelas duas (teste em `src/test/synthetic-coverage.test.ts`).
+- A semanal e a "a cada tantas horas" continuam disponíveis no painel.
+- **Limite honesto:** "fim do mês" não pode ser simulado, porque o Nino usa o relógio real; o meio do mês é o que a rodada vê no dia em que roda. Rodar todo dia cobre o mês inteiro ao longo do tempo.
+
 ## Como rodar (linha de comando)
 1. Aplicar a migração e publicar a função `nino-synthetic` (o workflow de deploy publica as funções).
 2. `NINO_SYN_URL=https://<projeto>.supabase.co/functions/v1/nino-synthetic NINO_SYN_TOKEN=<segredo> node scripts/synthetic/run.mjs --label="depois do ajuste X" --record`
@@ -58,7 +69,6 @@ A rodada automática agora é **semanal**: por padrão, **todo domingo às 3h (B
 - **Sem juiz de IA** para tom e empatia. A naturalidade é por regras mecânicas; julgar tom pede revisão humana ou juiz calibrado.
 - Resultado sintético **não substitui** o piloto: é um filtro antes dele.
 - Tráfego real não tem gabarito: o painel mostra apenas sinais (falha, recusa, esclarecimento).
-- A rodada agendada ainda **não gera alerta** quando a taxa de acerto cai ou aparece resposta errada: o resultado só aparece no painel.
 - Memória do Nino é por pessoa: personas diferentes rodam em paralelo; dentro de uma persona os cenários rodam em fila.
 
 ## Triagem da rodada de 06/11 (1.134 conversas, 84 falhas) e o que mudou

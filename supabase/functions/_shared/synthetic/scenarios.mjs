@@ -17,6 +17,12 @@ const win = (e, window) => (e.kind === "refuse" ? e : { ...e, window });
 const CONFIRM = /confirm|posso (registrar|lançar|salvar)|registro (isso|essa)|\?\s*$/i;
 const YES = { text: "sim", ifReply: CONFIRM };
 
+// Metas da persona: as de poupança têm nome ("Dízimo"); as de gasto são por categoria ("Lazer").
+const savingNames = (c) => (c.p.goals ?? []).map((g) => g.name);
+const spendingCats = (c) => (c.p.spending_goals ?? []).map((g) => g.category);
+/** A última meta de gasto da lista: a que NÃO aparece primeiro, como o "Lazer" no resumo da conta real. */
+const lastCat = (c) => spendingCats(c).at(-1);
+const hasGoalMix = (c) => savingNames(c).length > 0 && spendingCats(c).length > 0;
 const withData = (c) => c.t["cnt:M1"] > 0;
 const ALL = () => true;
 // Conselho de economia só tem base com movimento suficiente; com poucos dados "ainda não há evidência" é a resposta honesta.
@@ -142,6 +148,18 @@ export const SCENARIOS = [
   { id: "U05", area: "metas", level: 3, applies: (c) => c.p.goals?.length > 0, turns: () => ["como estão minhas metas?", "e os objetivos?"], expect: (c) => ({ kind: "contains", text: (c.p.goals ?? []).map((g) => g.name) }) },
   { id: "U06", area: "aporte", level: 3, applies: (c) => (c.p.investments?.length ?? 0) > 1, turns: () => ["quero direcionar 1.500 para investimento"], expect: (c) => ({ kind: "contains", text: (c.p.investments ?? []).map((i) => i.name) }) },
   { id: "U07", area: "aporte", level: 3, applies: (c) => (c.p.investments?.length ?? 0) > 1, turns: (c) => ["quero direcionar 1.500 para investimento", c.p.investments?.[0]?.name ?? ""], expect: (c) => ({ kind: "contains", text: ["aporte", c.p.investments?.[0]?.name ?? "", "confirma"] }) /* o valor digitado vira "esse valor" na régua (score.mjs) */ },
+  // ---------- Metas pelo nome e seguimento de oferta (falha real de 15/12) ----------
+  // A pessoa viu o resumo das metas, o Nino ofereceu "um próximo passo objetivo para alguma dessas metas" e ela pediu o da
+  // meta de lazer; a resposta foi sobre outra meta (a de poupança "Dizimo"), com o mesmo item repetido. A régua confere:
+  // fala da meta pedida, não fala da outra (forbid_text) e não repete itens (score.mjs). Cada frase é de uma família, não um
+  // remendo para uma frase: muda o jeito de pedir, a meta (gasto x poupança), a ordem e o seguimento.
+  { id: "M01", area: "metas_nome", level: 3, applies: hasGoalMix, turns: (c) => ["como estão minhas metas?", `me traga uma sugestão de próximo passo objetivo para a meta de ${lastCat(c).toLowerCase()}`], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  { id: "M02", area: "metas_nome", level: 2, applies: hasGoalMix, turns: (c) => [`qual o próximo passo pra eu cumprir a meta de ${lastCat(c).toLowerCase()}?`], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  { id: "M03", area: "metas_nome", level: 2, applies: hasGoalMix, turns: (c) => [`como tá a meta de ${lastCat(c).toLowerCase()}?`], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  { id: "M04", area: "metas_nome", level: 2, applies: (c) => savingNames(c).length > 0, turns: (c) => [`o que eu faço pra chegar na meta ${savingNames(c)[0]}?`], expect: (c) => ({ kind: "contains", text: [savingNames(c)[0]] }) },
+  { id: "M05", area: "metas_nome", level: 3, applies: (c) => spendingCats(c).length > 1 && savingNames(c).length > 0, turns: (c) => [`como tá a meta de ${lastCat(c).toLowerCase()}?`, `e a de ${spendingCats(c)[0].toLowerCase()}?`], expect: (c) => ({ kind: "contains", text: [spendingCats(c)[0]], forbid_text: savingNames(c) }) },
+  { id: "M06", area: "metas_nome", level: 3, applies: hasGoalMix, turns: (c) => ["como estão minhas metas?", `quero sim, pra meta de ${lastCat(c).toLowerCase()}`], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  { id: "M07", area: "metas_nome", level: 3, applies: (c) => savingNames(c).length === 1 && spendingCats(c).length === 0, turns: () => ["como estão minhas metas?", "me dá um próximo passo pra ela"], expect: (c) => ({ kind: "contains", text: [savingNames(c)[0]] }) },
   // ---------- Conjunto de perguntas novas (held-out) ----------
   // REGRA: estes cenários medem o Nino em frases que NUNCA serviram para criar regra. Não se corrige o Nino para uma frase
   // daqui. Quando um deles falhar, a correção tem de cobrir a família do erro e a prova é um cenário novo (fora de "H").

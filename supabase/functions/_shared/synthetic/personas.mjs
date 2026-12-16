@@ -67,7 +67,11 @@ export const PERSONAS = [
     investments: [{ name: "Tesouro IPCA", category: "Renda fixa", institution: "Tesouro Direto", invested_amount: 20000 }, { name: "Fundo de ações", category: "Fundos", institution: "Banco Teste", invested_amount: 8000 }] },
   { id: "gastador_lazer", nome: "Bia (gasta com lazer)", desc: "lazer e restaurantes dominam o orçamento",
     income: [["Salário", "Salário", 5, 6000, 0]], fixed: [["Aluguel", "Moradia", 8, 1600, 0]],
-    variable: [["Balada", "Lazer", 3, 260, 0.6], ["Restaurante", "Alimentação", 4, 170, 0.5], ["Bar", "Lazer", 6, 140, 0.6], ["Mercado", "Mercado", 8, 380, 0.3]], goals: [] },
+    variable: [["Balada", "Lazer", 3, 260, 0.6], ["Restaurante", "Alimentação", 4, 170, 0.5], ["Bar", "Lazer", 6, 140, 0.6], ["Mercado", "Mercado", 8, 380, 0.3]],
+    // Mesmo desenho de metas da conta real que achou a falha de 15/12: uma meta de poupança com nome curto ("Dízimo")
+    // ao lado de metas de GASTO por categoria. Pedir o próximo passo da meta de lazer não pode responder sobre o Dízimo.
+    goals: [{ name: "Dízimo", target_amount: 2400 }],
+    spending_goals: [{ category: "Alimentação", limit: 750, baseline: 900 }, { category: "Lazer", limit: 1500, baseline: 1800 }] },
   { id: "mes_no_vermelho", nome: "Júlio (no vermelho)", desc: "gasta mais do que ganha todo mês",
     income: [["Salário", "Salário", 5, 2800, 0]], fixed: [["Aluguel", "Moradia", 8, 1300, 0]],
     variable: [["Mercado", "Mercado", 6, 700, 0.2], ["Delivery", "Alimentação", 5, 90, 0.4], ["Roupas", "Vestuário", 25, 380, 0.6], ["Lazer", "Lazer", 15, 450, 0.5]], goals: [] },
