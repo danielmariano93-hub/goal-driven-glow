@@ -121,6 +121,33 @@ async function waitForRetry(ms: number, signal?: AbortSignal): Promise<boolean> 
   });
 }
 
+const QWEN38_EFFORTS = new Set(["none", "default", "low", "medium", "high"]);
+
+function envLower(name: string): string {
+  try {
+    return String((globalThis as any).Deno?.env?.get?.(name) ?? "").trim().toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Esforço de raciocínio do Qwen 3.8 no Groq.
+ * Experimento de 16/12/2026: nos usuários sintéticos (canal "simulator") o padrão é "none"
+ * (sem modo de pensamento), para comparar as respostas cortadas na bateria. Clientes reais
+ * não mudam. NINO_QWEN38_REASONING_EFFORT troca o valor (ex.: "default" desliga o
+ * experimento) e NINO_QWEN38_REASONING_EFFORT_SCOPE=all estende a todos.
+ */
+export const QWEN38_SYNTHETIC_DEFAULT_EFFORT = "none";
+
+export function groqQwen38ReasoningEffort(provider: string, model: string, channel?: string | null): string | null {
+  if (provider !== "groq" || !/qwen\/qwen3\.8-27b/i.test(model)) return null;
+  const configured = envLower("NINO_QWEN38_REASONING_EFFORT");
+  const value = QWEN38_EFFORTS.has(configured) ? configured : QWEN38_SYNTHETIC_DEFAULT_EFFORT;
+  const everyone = envLower("NINO_QWEN38_REASONING_EFFORT_SCOPE") === "all" && QWEN38_EFFORTS.has(configured);
+  return everyone || channel === "simulator" ? value : null;
+}
+
 export async function callStructuredFunction(args: {
   provider: AiProviderConfig;
   model: string;
@@ -134,6 +161,8 @@ export async function callStructuredFunction(args: {
   max_attempts?: number;
   /** Internal guard: public callers should leave this unset. */
   disable_failover?: boolean;
+  /** Canal da conversa ("simulator" = usuários sintéticos); só escolhe testes controlados. */
+  channel?: string | null;
 }): Promise<StructuredCallResult> {
   const started = Date.now();
   const model = normalizeAiModel(args.model, args.provider);
@@ -172,6 +201,11 @@ export async function callStructuredFunction(args: {
   if (args.provider.provider === "groq" && /openai\/gpt-oss-(?:20b|120b)/i.test(model)) {
     body.reasoning_effort = args.reasoning_effort ?? "low";
   }
+  // Qwen 3.8 no Groq pensa por padrão ("default"). Teste controlado de 16/12/2026: as
+  // saídas cortadas do intérprete podem vir do modo de pensamento. Só os usuários
+  // sintéticos mudam (ver groqQwen38ReasoningEffort); clientes reais seguem iguais.
+  const qwenEffort = groqQwen38ReasoningEffort(args.provider.provider, model, args.channel);
+  if (qwenEffort) body.reasoning_effort = qwenEffort;
 
   // The V3 semantic brain does one attempt per model tier. A 429/5xx/contract
   // transport failure should move to another tier/provider, not hammer the same

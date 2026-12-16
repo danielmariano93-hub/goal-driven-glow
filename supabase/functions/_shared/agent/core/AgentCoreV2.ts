@@ -861,6 +861,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     sb,
     user_id: input.user_id,
     run_id: null,
+    channel: input.channel,
   } as any) as Promise<any>;
   let brain: {
     contract: CanonicalConversationTurnContract | null;
@@ -902,6 +903,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
       sb,
       user_id: input.user_id,
       run_id: null,
+      channel: input.channel,
     }) as any;
 
   // V3 remains the sole semantic authority during healthy operation. If both

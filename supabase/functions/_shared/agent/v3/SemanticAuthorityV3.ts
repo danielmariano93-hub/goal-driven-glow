@@ -35,6 +35,8 @@ export type SemanticAuthorityV3Input = {
   /** Explicit primary model (callers historically passed it as the "deep" model). */
   deep_model?: string | null;
   provider_override?: AiProviderConfig | null;
+  /** Canal da conversa; "simulator" = usuários sintéticos. */
+  channel?: string | null;
 };
 
 export type SemanticAuthorityV3Tier =
@@ -132,6 +134,7 @@ export async function interpretWithSingleSemanticAuthorityV3(
     context_text: input.context_text,
     model,
     provider_override: input.provider_override ?? null,
+    channel: input.channel ?? null,
   });
 
   const primaryPromise = interpret(primaryModel);

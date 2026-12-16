@@ -57,4 +57,6 @@ export type ConversationBrainInput = {
   repair_hint?: string | null;
   /** Used only by controlled evaluation paths; product routing picks the provider centrally. */
   provider_override?: AiProviderConfig | null;
+  /** Canal da conversa ("whatsapp", "app", "simulator"). */
+  channel?: string | null;
 };

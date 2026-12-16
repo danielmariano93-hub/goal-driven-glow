@@ -100,6 +100,63 @@ export function failedGenerationOf(rawErrorBody: string): string | null {
 }
 
 /**
+ * Onde uma saída JSON cortada parou: o caminho dos campos abertos e se o corte foi
+ * dentro de um texto (":str"), de um nome de campo (":key") ou entre valores.
+ * Só nomes de campos do schema entram; valores nunca. Ex.: "tasks[0].financial:str".
+ */
+export function truncationPoint(text: string): string | null {
+  type Frame = { kind: "obj" | "arr"; key: string | null; index: number };
+  const stack: Frame[] = [];
+  let inString = false;
+  let escaped = false;
+  let buffer = "";
+  let stringIsKey = false;
+  let expectKey = false;
+  for (const ch of String(text ?? "")) {
+    if (inString) {
+      if (escaped) { escaped = false; if (stringIsKey) buffer += ch; continue; }
+      if (ch === "\\") { escaped = true; continue; }
+      if (ch === '"') {
+        inString = false;
+        if (stringIsKey && stack.length) stack[stack.length - 1].key = buffer;
+        continue;
+      }
+      if (stringIsKey) buffer += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      stringIsKey = expectKey && stack[stack.length - 1]?.kind === "obj";
+      buffer = "";
+      continue;
+    }
+    if (ch === "{") { stack.push({ kind: "obj", key: null, index: 0 }); expectKey = true; continue; }
+    if (ch === "[") { stack.push({ kind: "arr", key: null, index: 0 }); expectKey = false; continue; }
+    if (ch === "}" || ch === "]") { stack.pop(); expectKey = false; continue; }
+    if (ch === ":") { expectKey = false; continue; }
+    if (ch === ",") {
+      const top = stack[stack.length - 1];
+      if (top?.kind === "arr") top.index += 1;
+      if (top?.kind === "obj") { top.key = null; expectKey = true; }
+      continue;
+    }
+  }
+  if (!stack.length) return null;
+  let path = "";
+  for (let i = 0; i < stack.length; i += 1) {
+    const frame = stack[i];
+    const parent = stack[i - 1];
+    if (i > 0 && parent?.kind === "arr") path += `[${parent.index}]`;
+    if (frame.kind === "obj" && frame.key !== null && (i < stack.length - 1 || !(inString && stringIsKey))) {
+      path = join(path, frame.key);
+    }
+  }
+  if (stack[stack.length - 1].kind === "arr") path += `[${stack[stack.length - 1].index}]`;
+  const where = inString ? (stringIsKey ? ":key" : ":str") : "";
+  return `${path || "$"}${where}`.slice(0, 80);
+}
+
+/**
  * Resumo curto e sem texto livre de por que a saída recusada não segue o schema.
  * Retorna null quando a resposta de erro não traz a saída gerada.
  */
@@ -112,7 +169,8 @@ export function diagnoseStructuredFailure(schema: unknown, rawErrorBody: string)
   } catch {
     const trimmed = generation.trim();
     const shape = trimmed.startsWith("{") ? (trimmed.endsWith("}") ? "malformed" : "truncated") : "not_json";
-    return `json_${shape}:len=${generation.length}`;
+    const at = shape === "truncated" ? truncationPoint(trimmed) : null;
+    return `json_${shape}:len=${generation.length}${at ? `:at=${at}` : ""}`.slice(0, MAX_CHARS);
   }
   const issues = schemaIssues(schema, parsed);
   if (!issues.length) return "schema_ok_locally";
