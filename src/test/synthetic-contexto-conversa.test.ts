@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { contextFor, executeConversation, refDate } from "../../supabase/functions/_shared/synthetic/plan.mjs";
 import { SCENARIOS } from "../../supabase/functions/_shared/synthetic/scenarios.mjs";
+import { offerNamedGoal } from "../../supabase/functions/_shared/synthetic/score.mjs";
 
 const ref = refDate("2026-12-15");
 const gastador = contextFor("gastador_lazer", ref);
@@ -65,6 +66,13 @@ describe("cenários K: contexto da conversa", () => {
     // Aceitou a oferta do Dízimo e recebeu outra meta: continua errado.
     const bad = await run("K03", (_t, n) => [offerDizimo, GOOD_LAZER][n - 1]);
     expect(bad.res.verdict).not.toBe("CORRECT");
+  });
+
+  it("offerNamedGoal aceita o nome encurtado quando só uma meta começa por ele", () => {
+    const names = ["Reserva de emergência", "Mercado"];
+    expect(offerNamedGoal("Mercado em 86%.\n\nQuer que eu defina um próximo passo para avançar na reserva?", names)).toBe("Reserva de emergência");
+    expect(offerNamedGoal("Quer que eu defina um próximo passo para a reserva?", ["Reserva de emergência", "Reserva viagem"])).toBeNull();
+    expect(offerNamedGoal("Quer que eu compare com o mês passado?", names)).toBeNull();
   });
 
   it("K03: oferta genérica respondida direto, sem perguntar a meta, continua sendo julgada pela meta da bateria", async () => {

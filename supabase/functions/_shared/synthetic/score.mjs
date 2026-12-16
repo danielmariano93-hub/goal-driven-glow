@@ -85,8 +85,15 @@ export function offerNamedGoal(reply, names) {
   const sentences = String(reply ?? "").split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
   const ask = sentences.reverse().find((x) => /\?$/.test(x));
   if (!ask || !/pr[oó]ximo passo|quer que eu|posso/i.test(ask)) return null;
-  const hit = (names ?? []).filter((n) => n && fold(ask).includes(fold(n)));
-  return hit.length === 1 ? hit[0] : null;
+  const text = fold(ask);
+  const full = (names ?? []).filter((n) => n && text.includes(fold(n)));
+  if (full.length) return full.length === 1 ? full[0] : null;
+  // Nome encurtado ("avançar na reserva" para "Reserva de emergência"): vale a primeira palavra do nome, se só uma meta
+  // começa por ela.
+  const head = (n) => fold(n).split(/\s+/)[0];
+  const short = (names ?? []).filter((n) => n && head(n).length >= 4 && new RegExp(`\\b${head(n)}\\b`).test(text));
+  const unique = short.filter((n) => (names ?? []).filter((m) => head(m) === head(n)).length === 1);
+  return short.length === 1 && unique.length === 1 ? short[0] : null;
 }
 
 export function scoreScenario({ expect: rawExpect, replies, state, truth, level, today, known, asked = [], tool_calls = [] }) {
