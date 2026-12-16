@@ -57,39 +57,72 @@ describe("digitando...: conversa certa", () => {
 describe("digitando...: envio", () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it("manda para a conversa @lid e para na primeira que dá certo", async () => {
-    primeWahaConfig({ api_url: "https://waha.test", api_key: "k", session_name: "default" });
+  const capture = (statusFor: (path: string, body: Record<string, string>) => number) => {
     const calls: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(vi.fn(async (url: string, init: RequestInit) => {
-      calls.push(`${url} ${JSON.parse(String(init.body)).chatId}`);
-      return new Response("{}", { status: 201 });
-    }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const path = String(url).replace("https://waha.test", "");
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, string>;
+      calls.push([path, body.presence, body.chatId].filter(Boolean).join(" "));
+      return new Response("{}", { status: statusFor(path, body) });
+    }) as typeof fetch);
+    return calls;
+  };
+
+  it("fica online antes e manda digitando para as duas formas da conversa", async () => {
+    primeWahaConfig({ api_url: "https://waha.test", api_key: "k", session_name: "default" });
+    const calls = capture(() => 201);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await sendTypingPresence("+5511999998888", "start", "123456789012@lid");
-    expect(calls).toEqual(["https://waha.test/api/startTyping 123456789012@lid"]);
+    expect(calls).toEqual([
+      "/api/default/presence online",
+      "/api/default/presence typing 123456789012@lid",
+      "/api/default/presence typing 5511999998888@c.us",
+    ]);
+    const line = String(log.mock.calls[0][0]);
+    expect(line).toContain("\"event\":\"typing_presence\"");
+    expect(line).toContain("\"online\":201");
+    expect(line).not.toContain("5511999998888");
   });
 
-  it("se a conversa @lid falha, tenta o telefone e registra a falha", async () => {
+  it("ao terminar manda pausa, sem mexer no online", async () => {
     primeWahaConfig({ api_url: "https://waha.test", api_key: "k", session_name: "default" });
-    const calls: string[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(vi.fn(async (_url: string, init: RequestInit) => {
-      const chatId = JSON.parse(String(init.body)).chatId as string;
-      calls.push(chatId);
-      return new Response("{}", { status: chatId.endsWith("@lid") ? 500 : 201 });
-    }));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const calls = capture(() => 201);
+    vi.spyOn(console, "log").mockImplementation(() => {});
     await sendTypingPresence("+5511999998888", "stop", "123456789012@lid");
-    expect(calls).toEqual(["123456789012@lid", "5511999998888@c.us"]);
+    expect(calls).toEqual([
+      "/api/default/presence paused 123456789012@lid",
+      "/api/default/presence paused 5511999998888@c.us",
+    ]);
+  });
+
+  it("sem a rota de presença, usa a rota antiga", async () => {
+    primeWahaConfig({ api_url: "https://waha.test", api_key: "k", session_name: "default" });
+    const calls = capture((path) => (path.endsWith("/presence") ? 404 : 201));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await sendTypingPresence("+5511999998888", "start");
+    expect(calls).toEqual([
+      "/api/default/presence online",
+      "/api/default/presence typing 5511999998888@c.us",
+      "/api/startTyping 5511999998888@c.us",
+    ]);
+  });
+
+  it("quando tudo falha, registra a falha sem telefone", async () => {
+    primeWahaConfig({ api_url: "https://waha.test", api_key: "k", session_name: "default" });
+    capture(() => 500);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await sendTypingPresence("+5511999998888", "start", "123456789012@lid");
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain("typing_presence_failed");
-    expect(String(warn.mock.calls[0][0])).not.toContain("5511999998888");
-    warn.mockRestore();
+    const line = String(warn.mock.calls[0][0]);
+    expect(line).toContain("typing_presence_failed");
+    expect(line).not.toContain("5511999998888");
   });
 
   it("erro de rede nunca derruba o turno", async () => {
     primeWahaConfig({ api_url: "https://waha.test", api_key: "k", session_name: "default" });
-    vi.spyOn(globalThis, "fetch").mockImplementation(vi.fn(async () => { throw new TypeError("network"); }));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(globalThis, "fetch").mockImplementation(vi.fn(async () => { throw new TypeError("network"); }) as typeof fetch);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     await expect(sendTypingPresence("+5511999998888", "start", "123456789012@lid")).resolves.toBeUndefined();
-    warn.mockRestore();
   });
 });

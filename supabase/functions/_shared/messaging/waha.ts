@@ -285,33 +285,57 @@ export function typingChatIds(to: string, chatId?: string | null): string[] {
   return out;
 }
 
+async function postPresence(body: Record<string, string>): Promise<number> {
+  const res = await safeFetch(`${WAHA_API_URL}/api/${WAHA_SESSION}/presence`, {
+    method: "POST", headers: headers(), body: JSON.stringify(body),
+  }, 5_000);
+  await res.body?.cancel().catch(() => {});
+  return res.status;
+}
+
+async function postLegacyTyping(state: "start" | "stop", chatId: string): Promise<number> {
+  const res = await safeFetch(`${WAHA_API_URL}/api/${state === "start" ? "startTyping" : "stopTyping"}`, {
+    method: "POST", headers: headers(),
+    body: JSON.stringify({ session: WAHA_SESSION, chatId }),
+  }, 5_000);
+  await res.body?.cancel().catch(() => {});
+  return res.status;
+}
+
+/** "digitando..." no WhatsApp.
+ *  O WhatsApp só mostra o indicador de quem está online, então no início o
+ *  Nino se marca como online e depois manda "typing" para cada formato da
+ *  conversa (@lid e telefone). Usa a rota de presença documentada pelo WAHA
+ *  (`/api/{session}/presence`) e só cai para a rota antiga se ela não existir.
+ *  Cada chamada deixa uma linha no log com os códigos HTTP, sem telefone nem
+ *  segredo, para dar para ver se o WhatsApp aceitou. */
 export async function sendTypingPresence(
   to: string,
   state: "start" | "stop",
   chatId?: string | null,
 ): Promise<void> {
+  const log: Record<string, unknown> = { event: "typing_presence", state };
   try {
     if (!WAHA_API_URL || !WAHA_API_KEY) return;
     const targets = typingChatIds(to, chatId);
-    for (let i = 0; i < targets.length; i++) {
-      const res = await safeFetch(`${WAHA_API_URL}/api/${state === "start" ? "startTyping" : "stopTyping"}`, {
-        method: "POST", headers: headers(),
-        body: JSON.stringify({ session: WAHA_SESSION, chatId: targets[i] }),
-      }, 5_000);
-      if (res.ok) {
-        await res.body?.cancel().catch(() => {});
-        return;
+    if (state === "start") log.online = await postPresence({ presence: "online" });
+    const results: Array<{ target: string; status: number; via: string }> = [];
+    for (const target of targets) {
+      const kind = target.endsWith("@lid") ? "lid" : "c.us";
+      let status = await postPresence({ chatId: target, presence: state === "start" ? "typing" : "paused" });
+      let via = "presence";
+      if (status === 404 || status === 405) {
+        status = await postLegacyTyping(state, target);
+        via = "legacy";
       }
-      // Antes a falha era engolida em silêncio. Agora fica registrada (sem
-      // telefone nem segredo) e tentamos o próximo formato de conversa.
-      console.warn(JSON.stringify({
-        event: "typing_presence_failed", state, status: res.status,
-        target: targets[i].endsWith("@lid") ? "lid" : "c.us",
-      }));
-      await res.body?.cancel().catch(() => {});
+      results.push({ target: kind, status, via });
     }
+    log.results = results;
+    log.ok = results.some((r) => r.status >= 200 && r.status < 300);
+    if (log.ok) console.log(JSON.stringify(log));
+    else console.warn(JSON.stringify({ ...log, event: "typing_presence_failed" }));
   } catch (e) {
-    console.warn(JSON.stringify({ event: "typing_presence_error", state, error: String((e as Error)?.name ?? e).slice(0, 60) }));
+    console.warn(JSON.stringify({ ...log, event: "typing_presence_error", error: String((e as Error)?.name ?? e).slice(0, 60) }));
   }
 }
 
