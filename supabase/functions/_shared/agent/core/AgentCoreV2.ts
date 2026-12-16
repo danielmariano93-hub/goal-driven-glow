@@ -103,6 +103,7 @@ import {
   turnGoalFallback,
   goalsNamedIn,
   asksPlainNextStep,
+  goalReadFromMetaMention,
 } from "./DialogueState.ts";
 import { applyImplicitPeriodToClarification, resolveImplicitPeriod } from "./ImplicitPeriodPolicy.ts";
 import { comparablePrevious } from "../../analytics/periodResolver.ts";
@@ -996,6 +997,15 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     if (named) {
       contract = named;
       TURN_TRACES.get(input)?.notes.push("named_goal_reference");
+    }
+  }
+  // "Meta" no pedido normalizado + leitura de gasto da categoria que é o nome de uma meta: lê a meta.
+  if (goalReferenceEnabled && contract.mode === "read") {
+    const catalog = dialogue?.catalog ?? await loadGoalCatalog(sb, input.user_id).catch(() => [] as DialogueGoal[]);
+    const asGoal = goalReadFromMetaMention(contract, catalog);
+    if (asGoal) {
+      contract = asGoal;
+      TURN_TRACES.get(input)?.notes.push("goal_meta_read");
     }
   }
   // Próximo passo GERAL pedido com o nome de uma meta da pessoa: a resposta tem de ser

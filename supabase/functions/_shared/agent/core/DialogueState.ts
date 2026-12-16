@@ -353,6 +353,39 @@ export function namedGoalReferenceContract(
   };
 }
 
+/**
+ * O pedido normalizado diz "meta" e o intérprete montou uma leitura de GASTO da categoria
+ * que é também o nome de UMA meta da pessoa ("Como está a meta de gastos da categoria Mercado?"
+ * com gasto de Mercado). A leitura vira a da meta, com o mesmo filtro de categoria (rodada de
+ * 16/12, M05: "como tá a meta de lazer" → "e a de mercado" respondeu o gasto de Mercado).
+ * Só com uma leitura simples (valor ou soma, sem agrupamento) e um filtro só de categoria.
+ */
+export function goalReadFromMetaMention(
+  contract: ConversationTurnContract,
+  catalog: DialogueGoal[],
+): ConversationTurnContract | null {
+  if (contract.mode !== "read" || contract.domain !== "financial_read") return null;
+  if (!GOAL_WORD_RX.test(tokens(String(contract.canonical_request ?? "")).join(" "))) return null;
+  const queries = contract.financial_read?.queries ?? [];
+  if (queries.length !== 1) return null;
+  const q = queries[0];
+  if (q.metric !== "expense_amount" || !["value", "sum"].includes(q.operation) || (q.group_by ?? []).length) return null;
+  const filters = q.filters ?? [];
+  if (filters.length !== 1 || filters[0].field !== "category" || filters[0].op !== "eq") return null;
+  const category = String(filters[0].value ?? "");
+  const named = goalsNamedIn(category, catalog);
+  if (named.length !== 1 || named[0].kind === "savings") return null;
+  if (goalsNamedIn(String(contract.canonical_request ?? ""), catalog).length !== 1) return null;
+  return {
+    ...contract,
+    focus: { ...contract.focus, goal: named[0].name },
+    financial_read: {
+      ...contract.financial_read!,
+      queries: [{ ...q, metric: "goal_progress" }],
+    },
+  };
+}
+
 const ASKED_GOAL_RX = /\b(?:qual|quais|que)\s+(?:a\s+)?(?:meta|categoria)\b|\bpara qual meta\b|\bde qual meta\b/;
 
 /**
