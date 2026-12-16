@@ -1,0 +1,366 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- banco e interpretador falsos */
+// nino_dialogue_state.v1 — portão de aceite da mudança estrutural.
+// Conversas de várias mensagens passam por handleTurnV2 de verdade (rota, contrato,
+// ferramentas, memória da conversa). Só o banco, as chaves e a IA são falsos: a IA
+// devolve o que devolveu no incidente de 15/12/2026, para provar que o estado decide
+// antes dela.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const db = vi.hoisted(() => {
+  const state = new Map<string, Record<string, unknown>>();
+  const runs: any[] = [];
+  const tables: Record<string, any[]> = {
+    // Dízimo é a primeira meta da lista: era ela que a resposta errada escolhia.
+    goals: [
+      { id: "g-dizimo", name: "Dizimo", kind: "savings", status: "active", target_amount: 1000, target_date: null, monthly_target: null },
+      { id: "g-reserva", name: "Reserva", kind: "savings", status: "active", target_amount: 5000, target_date: null, monthly_target: null },
+    ],
+    category_spending_goals: [
+      { id: "csg-alim", category_id: "cat-alim", status: "active" },
+      { id: "csg-lazer", category_id: "cat-lazer", status: "active" },
+    ],
+    categories: [
+      { id: "cat-alim", name: "Alimentação", slug: "alimentacao" },
+      { id: "cat-lazer", name: "Lazer", slug: "lazer" },
+    ],
+  };
+  function builder(table: string) {
+    const rows = tables[table] ?? [];
+    let inserted: any = null;
+    const b: any = {
+      select: () => b, eq: () => b, neq: () => b, gte: () => b, lte: () => b, gt: () => b, lt: () => b,
+      in: () => b, or: () => b, order: () => b, limit: () => b, is: () => b, not: () => b, ilike: () => b,
+      match: () => b, range: () => b, contains: () => b, filter: () => b, returns: () => b,
+      insert: (value: any) => {
+        inserted = value;
+        if (table === "agent_runs") runs.push(value);
+        return b;
+      },
+      upsert: () => b, update: () => b, delete: () => b,
+      maybeSingle: async () => ({ data: inserted ? { id: `row-${runs.length}` } : rows[0] ?? null, error: null }),
+      single: async () => ({ data: inserted ? { id: `row-${runs.length}` } : rows[0] ?? null, error: null }),
+      then: (resolve: any, reject?: any) => Promise.resolve({ data: inserted ? null : rows, error: null }).then(resolve, reject),
+    };
+    return b;
+  }
+  const client = { from: builder, rpc: async () => ({ data: null, error: null }) };
+  return { state, runs, client };
+});
+
+const flags = vi.hoisted(() => ({ on: new Set<string>() }));
+const brain = vi.hoisted(() => ({ calls: [] as string[], script: null as null | ((text: string) => any) }));
+const generalNextAction = vi.hoisted(() => ({ calls: 0 }));
+
+vi.mock("../../supabase/functions/_shared/agent/core/service", () => ({ service: () => db.client }));
+vi.mock("../../supabase/functions/_shared/agent/core/FeatureFlags", async (original) => ({
+  ...(await original() as any),
+  isEnabled: async (name: string) => flags.on.has(name),
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/StateManager", async (original) => ({
+  ...(await original() as any),
+  getState: async (_sb: unknown, id: string) => db.state.get(id) ?? {},
+  patchState: async (_sb: unknown, id: string, patch: Record<string, unknown>) => {
+    db.state.set(id, { ...(db.state.get(id) ?? {}), ...patch });
+  },
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/SessionManager", async (original) => ({
+  ...(await original() as any),
+  resolveSession: async () => ({ id: "sess-1" }),
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/ConversationHistory", async (original) => ({
+  ...(await original() as any),
+  loadHistory: async () => [],
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/PendingConfirmations", async (original) => ({
+  ...(await original() as any),
+  findPending: async () => null,
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/OutboundQueue", async (original) => ({
+  ...(await original() as any),
+  enqueueReply: async () => undefined,
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/LearningLoop", async (original) => ({
+  ...(await original() as any),
+  learnFromTurn: async () => undefined,
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/BrainUserContext", async (original) => ({
+  ...(await original() as any),
+  loadBrainMemory: async () => ({ context: null, facts: [] }),
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/WriteWorkflowManager", async (original) => ({
+  ...(await original() as any),
+  loadWorkflow: async () => null,
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/ProactiveExplain", async (original) => ({
+  ...(await original() as any),
+  loadRecentProactive: async () => null,
+}));
+vi.mock("../../supabase/functions/_shared/agent/core/ConversationAuthority", async (original) => ({
+  ...(await original() as any),
+  interpretConversationTurn: async (args: any) => {
+    brain.calls.push(String(args.text));
+    const contract = brain.script ? brain.script(String(args.text)) : null;
+    return {
+      contract,
+      telemetry: { model: "ia-falsa", provider: null, llm_calls: 1, tokens_in: 0, tokens_out: 0, latency_ms: 0, ok: !!contract, error: contract ? null : "sem_roteiro" },
+    };
+  },
+}));
+vi.mock("../../supabase/functions/_shared/engine/metrics", () => ({
+  computeAgentSnapshot: async () => ({
+    today: "2026-12-16",
+    current_month_income: 9000,
+    current_month_expense: 7000,
+    estimated_income_events: [],
+    active_category_goals: [
+      {
+        goal_id: "csg-alim", category_id: "cat-alim", category_name: "Alimentação", status: "attention",
+        target_amount: 1200, actual_spend: 800, remaining_amount: 400, remaining_days: 15, daily_allowance: 26.67,
+        supports_daily_budget: true, elapsed_days: 16, total_days: 31, projected_final_spend: 1550,
+        projected_overage: 350, projection_method: "linear", period_start: "2026-12-01", period_end: "2026-12-31",
+      },
+      {
+        goal_id: "csg-lazer", category_id: "cat-lazer", category_name: "Lazer", status: "on_track",
+        target_amount: 600, actual_spend: 200, remaining_amount: 400, remaining_days: 15, daily_allowance: 26.67,
+        supports_daily_budget: true, elapsed_days: 16, total_days: 31, projected_final_spend: 390,
+        projected_overage: 0, projection_method: "linear", period_start: "2026-12-01", period_end: "2026-12-31",
+      },
+    ],
+    top_category_goal: null,
+  }),
+}));
+vi.mock("../../supabase/functions/_shared/agent/behaviorWealth", async (original) => ({
+  ...(await original() as any),
+  computeNextBestAction: async () => {
+    generalNextAction.calls += 1;
+    return { version: "nino_behavior_wealth.v1", stage: { stage: "build_wealth" }, headline: "Aporte na meta Dizimo", plans: [] };
+  },
+}));
+vi.mock("../../supabase/functions/_shared/agent/changeLoop", async (original) => ({
+  ...(await original() as any),
+  persistNextActionRecommendation: async () => null,
+}));
+
+import { handleTurnV2 } from "../../supabase/functions/_shared/agent/core/AgentCoreV2";
+
+let seq = 0;
+async function say(text: string) {
+  seq += 1;
+  return await handleTurnV2({
+    user_id: "u-daniel",
+    conversation_id: "conv-1",
+    inbound_message_id: `in-${seq}`,
+    channel: "app",
+    text,
+  } as any);
+}
+
+const contract = (over: Record<string, unknown>) => ({
+  version: "conversation_turn_contract.v2", act: "answer", mode: "read", domain: "advisory",
+  canonical_request: null, inherit_focus: true,
+  focus: { category: null, merchant: null, goal: null, period_expression: null, period_expressions: [] },
+  action: null, direct_reply: null, clarification_question: null,
+  resolution: { intent: "resolved", reference: "not_applicable", time: "not_applicable", entity: "resolved", action: "not_applicable" },
+  reference: null, financial_read: null, advisory_kind: null,
+  ...over,
+});
+
+// O que a IA devolveu nas mensagens do incidente.
+function incidentBrain(text: string) {
+  const t = text.toLowerCase();
+  if (t.includes("lazer")) {
+    return contract({
+      advisory_kind: "goal_strategy", canonical_request: "Qual é o próximo passo para a meta de Lazer?",
+      focus: { category: null, merchant: null, goal: "Lazer", period_expression: null, period_expressions: [] },
+    });
+  }
+  // "Alimentação" solto, ou a frase colada da oferta: a IA mandava para o próximo passo GERAL, sem meta.
+  return contract({ advisory_kind: "next_best_action", canonical_request: "Qual é o próximo passo objetivo para a meta?" });
+}
+
+// Turno que termina com a oferta genérica (sem dizer qual meta), como o andamento de 22h33.
+function genericOfferBrain() {
+  return contract({
+    mode: "converse", domain: "conversation", act: "answer", advisory_kind: null,
+    direct_reply: "Sua meta está andando. Se quiser, eu transformo esse progresso em um próximo passo objetivo para a meta.",
+    resolution: { intent: "resolved", reference: "not_applicable", time: "not_applicable", entity: "not_applicable", action: "not_applicable" },
+  });
+}
+
+function dialogueState(): any {
+  return (db.state.get("sess-1") as any)?.conversation?.dialogue_state ?? null;
+}
+
+beforeEach(() => {
+  db.state.clear();
+  db.runs.length = 0;
+  flags.on = new Set();
+  brain.calls = [];
+  brain.script = incidentBrain;
+  generalNextAction.calls = 0;
+});
+
+describe("estado estruturado da conversa — chave ligada (conversation_state_v1)", () => {
+  beforeEach(() => {
+    flags.on = new Set(["conversation_state_v1"]);
+  });
+
+  it("caso do incidente: oferta sem meta, 'Faça isso', o Nino pergunta qual meta, 'Alimentação' responde sobre Alimentação", async () => {
+    brain.script = () => genericOfferBrain();
+    const offer = await say("Como está minha meta?");
+    expect(offer.reply).toMatch(/próximo passo/);
+    expect(dialogueState()?.pending_offer?.action?.goal).toBeNull();
+
+    brain.script = incidentBrain;
+    const ask = await say("Faça isso");
+    expect(ask.reply_kind).toBe("question");
+    expect(ask.reply).toMatch(/Para qual meta/);
+    expect(ask.reply).toContain("Alimentação");
+    expect(ask.reply).toContain("Dizimo");
+    expect(dialogueState()?.pending_question?.slot).toBe("goal");
+
+    const answer = await say("Alimentação");
+    expect(answer.reply).toMatch(/Alimenta/);
+    expect(answer.reply).not.toMatch(/D[ií]zimo/);
+    expect(answer.executed_calls?.map((call: any) => call.tool_name)).toEqual(["get_goal_strategy"]);
+    expect(answer.reply).toMatch(/por dia em Alimentação/);
+    expect(generalNextAction.calls).toBe(0);
+    // A IA não foi consultada em nenhum dos dois turnos: o estado decidiu.
+    expect(brain.calls).toEqual(["Como está minha meta?"]);
+    expect(dialogueState()?.pending_question).toBeNull();
+    expect(dialogueState()?.active_goal?.name).toBe("Alimentação");
+  });
+
+  it("oferta que já diz a meta: 'Faça isso' roda direto para essa meta, sem perguntar", async () => {
+    brain.script = () => contract({
+      mode: "converse", domain: "conversation", act: "answer", advisory_kind: null,
+      direct_reply: "Você usou 66% do limite. Se quiser, eu calculo o próximo passo para a meta de Alimentação.",
+      resolution: { intent: "resolved", reference: "not_applicable", time: "not_applicable", entity: "not_applicable", action: "not_applicable" },
+    });
+    await say("Como está a meta de alimentação?");
+    expect(dialogueState()?.pending_offer?.action?.goal?.name).toBe("Alimentação");
+
+    brain.script = incidentBrain;
+    const answer = await say("Faça isso");
+    expect(answer.reply_kind).not.toBe("question");
+    expect(answer.reply).toMatch(/Alimenta/);
+    expect(answer.reply).not.toMatch(/D[ií]zimo/);
+    expect(brain.calls).toHaveLength(1);
+    expect(generalNextAction.calls).toBe(0);
+  });
+
+  it("troca de meta: depois do próximo passo de Lazer, 'E para alimentação?' dá o próximo passo de Alimentação", async () => {
+    const lazer = await say("Qual o próximo passo da meta de lazer?");
+    expect(lazer.reply).toMatch(/Lazer/);
+    expect(dialogueState()?.last_intent).toMatchObject({ kind: "goal_next_step", goal: "Lazer" });
+
+    const alimentacao = await say("E para alimentação?");
+    expect(alimentacao.reply).toMatch(/Alimenta/);
+    expect(alimentacao.reply).not.toMatch(/Lazer|D[ií]zimo/);
+    expect(brain.calls).toEqual(["Qual o próximo passo da meta de lazer?"]);
+    expect(dialogueState()?.last_intent).toMatchObject({ goal: "Alimentação" });
+  });
+
+  it("'essa meta' aponta para a meta ativa", async () => {
+    await say("Qual o próximo passo da meta de lazer?");
+    const again = await say("E qual o próximo passo dessa meta?");
+    expect(again.reply).toMatch(/Lazer/);
+    expect(brain.calls).toHaveLength(1);
+  });
+
+  it("'não' depois da oferta descarta a oferta, e um 'sim' depois não reabre nada", async () => {
+    brain.script = () => genericOfferBrain();
+    await say("Como está minha meta?");
+    brain.script = () => contract({
+      mode: "converse", domain: "conversation", act: "conversational", advisory_kind: null, inherit_focus: false,
+      direct_reply: "Tudo bem.",
+      resolution: { intent: "resolved", reference: "not_applicable", time: "not_applicable", entity: "not_applicable", action: "not_applicable" },
+    });
+    await say("Não");
+    expect(dialogueState()?.pending_offer).toBeNull();
+    const yes = await say("sim");
+    expect(yes.reply).not.toMatch(/Para qual meta/);
+  });
+
+  it("nome de meta solto, sem pergunta aberta, segue o entendimento normal", async () => {
+    await say("Alimentação");
+    expect(brain.calls).toEqual(["Alimentação"]);
+  });
+
+  it("cada turno registra o que o estado decidiu", async () => {
+    brain.script = () => genericOfferBrain();
+    await say("Como está minha meta?");
+    brain.script = incidentBrain;
+    await say("Faça isso");
+    const trace = db.runs.at(-1)?.context_layers?.semantic_execution?.dialogue_state;
+    expect(trace).toMatchObject({ mode: "on", resolution: { type: "ask_goal", source: "offer_accepted" } });
+    expect(db.runs.at(-1)?.model).toBe("deterministic:dialogue_state:ask_goal");
+  });
+});
+
+describe("modo sombra (conversation_state_shadow_v1) e chave desligada", () => {
+  it("sombra: a resposta é a de hoje, mas o registro mostra o que o estado faria", async () => {
+    flags.on = new Set(["conversation_state_shadow_v1"]);
+    brain.script = () => genericOfferBrain();
+    await say("Como está minha meta?");
+    brain.script = incidentBrain;
+    const reply = await say("Faça isso");
+    expect(reply.reply).not.toMatch(/Para qual meta/);
+    expect(brain.calls).toHaveLength(2);
+    const trace = db.runs.at(-1)?.context_layers?.semantic_execution?.dialogue_state;
+    expect(trace).toMatchObject({ mode: "shadow", resolution: { type: "ask_goal" } });
+  });
+
+  it("desligada: nada é gravado no estado novo e a IA decide como antes", async () => {
+    brain.script = () => genericOfferBrain();
+    await say("Como está minha meta?");
+    brain.script = incidentBrain;
+    await say("Faça isso");
+    expect(dialogueState()).toBeNull();
+    expect(brain.calls).toHaveLength(2);
+    expect(db.runs.at(-1)?.context_layers?.semantic_execution?.dialogue_state).toBeUndefined();
+  });
+});
+
+describe("regras do estado (puras)", async () => {
+  const {
+    emptyDialogueState, goalAnswer, normalizeDialogueState, resolveDialogueTurn, servedNextStepGoal,
+  } = await import("../../supabase/functions/_shared/agent/core/DialogueState");
+  const catalog = [
+    { id: "g-dizimo", name: "Dizimo", kind: "savings" as const },
+    { id: "csg-alim", name: "Alimentação", kind: "spending" as const },
+    { id: "csg-alim-fora", name: "Alimentação fora", kind: "spending" as const },
+  ];
+  const now = new Date("2026-12-16T01:00:00Z");
+  const withQuestion = {
+    ...emptyDialogueState(now),
+    pending_question: { action: { kind: "goal_next_step" as const, goal: null }, slot: "goal" as const, options: [], asked_at: now.toISOString() },
+  };
+
+  it("lançamento esperando 'sim' tem precedência sobre qualquer item aberto", () => {
+    const offer = { ...emptyDialogueState(now), pending_offer: { action: { kind: "goal_next_step" as const, goal: catalog[1] }, offered_at: now.toISOString() } };
+    expect(resolveDialogueTurn({ text: "sim", state: offer, catalog, hasPendingWrite: true }).type).toBe("none");
+  });
+
+  it("oferta e pergunta vencem em 30 minutos", () => {
+    const later = new Date(now.getTime() + 31 * 60_000);
+    expect(normalizeDialogueState(withQuestion, later).pending_question).toBeNull();
+    expect(normalizeDialogueState(withQuestion, now).pending_question).not.toBeNull();
+  });
+
+  it("nome mais específico ganha; texto longo não vira resposta de meta", () => {
+    expect(goalAnswer("alimentação fora", catalog)?.id).toBe("csg-alim-fora");
+    expect(goalAnswer("Alimentação", catalog)?.id).toBe("csg-alim");
+    expect(goalAnswer("quanto gastei com alimentação fora de casa no mês passado inteiro", catalog)).toBeNull();
+  });
+
+  it("estratégia com várias metas não define meta respondida", () => {
+    expect(servedNextStepGoal([{ tool_name: "get_goal_strategy", ok: true, result: { plans: [{ goalName: "A" }, { goalName: "B" }] } }])).toBeNull();
+    expect(servedNextStepGoal([{ tool_name: "get_goal_strategy", ok: true, result: { plans: [{ goalName: "A" }] } }])).toBe("A");
+    expect(servedNextStepGoal([{ tool_name: "get_next_best_action", ok: true, result: { focused_goal: "Lazer" } }])).toBe("Lazer");
+  });
+
+  it("estado de outra versão é descartado", () => {
+    expect(normalizeDialogueState({ version: "x", active_goal: { name: "Lazer" } }, now).active_goal).toBeNull();
+  });
+});
