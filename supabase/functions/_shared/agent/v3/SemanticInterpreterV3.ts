@@ -636,6 +636,8 @@ export async function interpretSemanticTurnV3(
         model: structured.model,
         code: structured.error_code,
         detail: String(structured.error_detail ?? "").slice(0, 300),
+        // Qual parte do formato a IA quebrou (só caminhos e códigos, sem texto da pessoa).
+        schema: structured.schema_diagnosis ?? null,
       }));
       return {
         turn: null,
@@ -648,7 +650,9 @@ export async function interpretSemanticTurnV3(
           tokens_out: structured.output_tokens,
           latency_ms: structured.latency_ms,
           ok: false,
-          error: structured.error_code ?? "semantic_interpreter_v3_gateway_error",
+          error: structured.schema_diagnosis
+            ? `${structured.error_code ?? "semantic_interpreter_v3_gateway_error"}[schema=${structured.schema_diagnosis.slice(0, 60)}]`
+            : structured.error_code ?? "semantic_interpreter_v3_gateway_error",
         },
       };
     }
