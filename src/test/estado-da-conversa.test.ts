@@ -364,3 +364,51 @@ describe("regras do estado (puras)", async () => {
     expect(normalizeDialogueState({ version: "x", active_goal: { name: "Lazer" } }, now).active_goal).toBeNull();
   });
 });
+
+describe("meta citada pelo nome que a IA marcou como referência (goal_reference_v1)", () => {
+  // Rodada sintética de 16/12: "qual o próximo passo pra eu cumprir a meta de mercado?" voltou
+  // como referência a algo anterior; sem nada anterior, o Nino perguntava "qual meta?".
+  const namedAsReference = () => contract({
+    act: "new_request", advisory_kind: "next_best_action", inherit_focus: true,
+    canonical_request: "Qual o próximo passo para a meta de lazer?",
+    reference: { kind: "previous_entity", target: "goal", expression: "meta de lazer", status: "resolved" },
+    resolution: { intent: "resolved", reference: "resolved", time: "not_applicable", entity: "not_applicable", action: "not_applicable" },
+  });
+
+  it("ligada: responde sobre a meta citada, sem perguntar qual meta, e o rastreio diz por quê", async () => {
+    flags.on = new Set(["goal_reference_v1"]);
+    brain.script = namedAsReference;
+    const reply = await say("qual o próximo passo pra eu cumprir a meta de lazer?");
+    expect(reply.reply_kind).not.toBe("question");
+    expect(reply.reply).not.toMatch(/Quando você diz/);
+    expect(reply.reply).toMatch(/Lazer/);
+    expect(reply.reply).not.toMatch(/D[ií]zimo/);
+    expect(db.runs.at(-1)?.route_reason).toContain("named_goal_reference");
+  });
+
+  it("desligada: segue como antes (pede esclarecimento)", async () => {
+    brain.script = namedAsReference;
+    const reply = await say("qual o próximo passo pra eu cumprir a meta de lazer?");
+    expect(reply.reply).toMatch(/Quando você diz “meta de lazer”/);
+  });
+
+  it("regra pura: só nome que casa com UMA meta vira foco; 'essa meta' e outros alvos ficam como estão", async () => {
+    const { namedGoalReferenceContract } = await import("../../supabase/functions/_shared/agent/core/DialogueState");
+    const catalog = [
+      { id: "g-dizimo", name: "Dizimo", kind: "savings" as const },
+      { id: "csg-alim", name: "Alimentação", kind: "spending" as const },
+      { id: "csg-lazer", name: "Lazer", kind: "spending" as const },
+    ];
+    const withRef = (expression: string, target = "goal", kind = "previous_entity") => contract({
+      reference: { kind, target, expression, status: "resolved" },
+    }) as any;
+    const named = namedGoalReferenceContract(withRef("a meta de alimentacao"), catalog);
+    expect(named?.focus.goal).toBe("Alimentação");
+    expect(named?.reference).toBeNull();
+    expect(named?.resolution).toMatchObject({ reference: "not_applicable", entity: "resolved" });
+    expect(namedGoalReferenceContract(withRef("essa meta"), catalog)).toBeNull();
+    expect(namedGoalReferenceContract(withRef("meta de viagem"), catalog)).toBeNull();
+    expect(namedGoalReferenceContract(withRef("lazer", "category"), catalog)).toBeNull();
+    expect(namedGoalReferenceContract(withRef("lazer", "goal", "quoted_turn"), catalog)).toBeNull();
+  });
+});

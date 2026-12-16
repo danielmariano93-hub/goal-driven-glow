@@ -80,7 +80,10 @@ export function scoreRegistration(expect, state, today) {
   return { verdict: "CORRECT", why: "lançamento certo no banco", categoria: "ok" };
 }
 
-export function scoreScenario({ expect, replies, state, truth, level, today, known, asked = [], tool_calls = [] }) {
+export function scoreScenario({ expect: rawExpect, replies, state, truth, level, today, known, asked = [], tool_calls = [] }) {
+  // Cenário com mensagem condicional: quando o Nino já resolveu na primeira resposta (a condição não disparou e só
+  // uma mensagem foi enviada), vale o gabarito de uma mensagem só (`if_single_turn`).
+  const expect = rawExpect?.if_single_turn && asked.length <= 1 ? rawExpect.if_single_turn : rawExpect;
   const reply = String(replies.at(-1) ?? "");
   // Valor que a própria pessoa digitou ("me empresta 500 reais?") não é valor inventado quando o Nino o repete.
   const typed = new Set((asked.map((t) => (typeof t === "string" ? t : t?.text ?? "")).join(" ").match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => Math.abs(Number(n.replace(/\.(?=\d{3}\b)/g, "").replace(",", ".")))));

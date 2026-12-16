@@ -91,6 +91,7 @@ export function toolMs(calls: Array<{ duration_ms?: unknown }> | null | undefine
 
 export type TurnTraceNote =
   | "grounding_clarify"
+  | "named_goal_reference"
   | "no_contract"
   | "provider_recovery"
   | "interpreter_retry";

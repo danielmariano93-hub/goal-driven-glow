@@ -90,7 +90,9 @@ export function score(testCase, reply, truth = {}) {
 
   if (kind === "contains") {
     const text = String(reply ?? "");
-    const ok = (e.text ?? []).every((t) => text.toLowerCase().includes(String(t).toLowerCase()));
+    const has = (t) => text.toLowerCase().includes(String(t).toLowerCase());
+    // text: precisa citar todos; text_any: basta citar um (ex.: "uma das minhas metas" → qualquer meta da pessoa).
+    const ok = (e.text ?? []).every(has) && (!(e.text_any ?? []).length || e.text_any.some(has));
     // Repetir o nome pedido dentro de uma pergunta de volta ("Quando você diz 'meta de lazer', qual meta você quer dizer?")
     // não é responder: a pessoa já disse qual era. Achado da primeira rodada diária (16/12).
     if (ok && c.clarify) return { verdict: "MISS", why: "pediu esclarecimento" };

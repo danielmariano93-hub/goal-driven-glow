@@ -19,6 +19,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4
 import { isAffirmativeAnswer } from "./ContinuationContract.ts";
 import { foldGoalName, goalNameMatches } from "./GoalNameMatch.ts";
 import { isGoalNextStepOffer } from "./GoalReference.ts";
+import type { ConversationTurnContract } from "./ConversationTurnContract.ts";
 
 export const DIALOGUE_STATE_VERSION = "nino_dialogue_state.v1" as const;
 /** Oferta e pergunta valem por 30 minutos: depois disso, "sim" solto não reabre nada. */
@@ -255,6 +256,30 @@ export function catalogGoal(name: string | null | undefined, catalog: DialogueGo
   const loose = catalog.filter((goal) => goalNameMatches(goal.name, wanted));
   if (loose.length === 1) return loose[0];
   return { id: null, name: wanted, kind: null };
+}
+
+/**
+ * Uma "referência" a meta que traz o NOME de uma meta da pessoa ("a meta de
+ * mercado") não aponta para trás: é a meta pedida. Vira foco explícito e deixa
+ * de passar pela busca na memória da conversa, que não a encontraria e faria o
+ * Nino perguntar "qual meta?" sobre uma meta que a pessoa acabou de dizer.
+ * Só quando o nome casa com UMA meta; "essa meta" e nomes ambíguos seguem como estão.
+ */
+export function namedGoalReferenceContract(
+  contract: ConversationTurnContract,
+  catalog: DialogueGoal[],
+): ConversationTurnContract | null {
+  const reference = contract.reference;
+  if (!reference || reference.target !== "goal") return null;
+  if (reference.kind !== "previous_entity" && reference.kind !== "previous_result_set") return null;
+  const named = goalsNamedIn(reference.expression ?? "", catalog);
+  if (named.length !== 1) return null;
+  return {
+    ...contract,
+    reference: null,
+    focus: { ...contract.focus, goal: named[0].name },
+    resolution: { ...contract.resolution, reference: "not_applicable", entity: "resolved" },
+  };
 }
 
 const ASKED_GOAL_RX = /\b(?:qual|quais|que)\s+(?:a\s+)?(?:meta|categoria)\b|\bpara qual meta\b|\bde qual meta\b/;
