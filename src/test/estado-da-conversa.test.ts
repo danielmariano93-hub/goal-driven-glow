@@ -303,6 +303,17 @@ describe("estado estruturado da conversa — chave ligada (conversation_state_v1
     expect(brain.calls).toHaveLength(1);
   });
 
+  it("rodada de 16/12 (Apartamento → Mercado): próximo passo geral pedido com o nome de uma meta vira o próximo passo dessa meta", async () => {
+    brain.script = () => contract({
+      advisory_kind: "next_best_action", canonical_request: "Qual o próximo passo para a meta de dízimo?",
+      focus: { category: null, merchant: null, goal: "dízimo", period_expression: null, period_expressions: [] },
+    });
+    const next = await say("o que faço pelo dizimo agora?");
+    expect(next.executed_calls?.map((call: any) => call.tool_name)).toEqual(["get_goal_strategy"]);
+    expect(generalNextAction.calls).toBe(0);
+    expect(db.runs.at(-1)?.context_layers?.turn_trace?.notes).toContain("named_goal_next_step");
+  });
+
   it("rodada de 16/12 (K05): pedido informal que diz a meta vai direto ao próximo passo dela", async () => {
     brain.script = () => genericOfferBrain();
     const next = await say("ahn, qual o próximo passo pra meta de lazer sabe");

@@ -101,6 +101,7 @@ import {
   resolveDialogueTurn,
   servedNextStepGoal,
   turnGoalFallback,
+  goalsNamedIn,
 } from "./DialogueState.ts";
 import { applyImplicitPeriodToClarification, resolveImplicitPeriod } from "./ImplicitPeriodPolicy.ts";
 import { comparablePrevious } from "../../analytics/periodResolver.ts";
@@ -992,6 +993,17 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     if (named) {
       contract = named;
       TURN_TRACES.get(input)?.notes.push("named_goal_reference");
+    }
+  }
+  // Próximo passo GERAL pedido com o nome de uma meta da pessoa: a resposta tem de ser
+  // sobre essa meta (rodada de 16/12: "próximo passo pra meta de apartamento" respondeu Mercado).
+  if (goalReferenceEnabled && contract.advisory_kind === "next_best_action" && contract.focus?.goal) {
+    const catalog = dialogue?.catalog ?? await loadGoalCatalog(sb, input.user_id).catch(() => [] as DialogueGoal[]);
+    const named = goalsNamedIn(String(contract.focus.goal), catalog);
+    const specific = named.length === 1 ? goalNextStepContract(named[0].name) : null;
+    if (specific) {
+      contract = specific;
+      TURN_TRACES.get(input)?.notes.push("named_goal_next_step");
     }
   }
 
