@@ -37,6 +37,26 @@ function monthsFrom(text: string): number | undefined {
   return value >= 3 && value <= 36 ? value : undefined;
 }
 
+// Nome de meta citado na própria frase ("próximo passo para a meta de lazer").
+// O contrato de conselho (V3) não carrega o nome da meta; sem isto o plano saía
+// para TODAS as metas e a resposta começava por outra (incidente de 16/12/2026:
+// pediu "lazer", recebeu "Dizimo"). Palavras genéricas não viram nome.
+const GENERIC_GOAL_WORDS = new Set([
+  "economia", "economizar", "guardar", "poupar", "poupanca", "gasto", "gastos", "despesa", "despesas",
+  "mes", "mensal", "financeira", "financeiro", "dinheiro", "curto prazo", "longo prazo", "medio prazo",
+]);
+
+export function namedGoalFrom(text: string): string | undefined {
+  const normalized = String(text ?? "").toLowerCase().normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ");
+  const hit = normalized.match(
+    /\bmeta\s+(?:de|do|da|dos|das|para|pra)\s+(?:(?:o|a|os|as|meu|minha|meus|minhas)\s+)?(?:gastos?\s+(?:com|de|em)\s+)?([a-z0-9][a-z0-9 ]{0,40}?)(?=\s*(?:[?!.,;:]|$)|\s+(?:deste|desse|neste|nesse|este|esse|nesta|nessa|esta|essa|no|na|para|pra|ate|em|que|e|agora|hoje)\b)/,
+  );
+  const name = String(hit?.[1] ?? "").trim();
+  if (!name || name.length < 3 || GENERIC_GOAL_WORDS.has(name)) return undefined;
+  return name;
+}
+
 function normalizedPeriod(contract: ConversationTurnContract): string {
   return String(contract.focus.period_expression ?? contract.focus.period_expressions?.[0] ?? "")
     .toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
@@ -89,7 +109,7 @@ export function resolveBrainAdvisory(
       });
     case "goal_strategy":
       return cap("goal_strategy", "get_goal_strategy", "turn_contract:goal_strategy", {
-        ...(contract.focus.goal ? { goal: contract.focus.goal } : {}),
+        ...((contract.focus.goal || namedGoalFrom(raw)) ? { goal: contract.focus.goal || namedGoalFrom(raw) } : {}),
       });
     case "wealth_opportunity":
       return cap("wealth_opportunity", "analyze_wealth_opportunity", "turn_contract:wealth_opportunity", {

@@ -158,6 +158,27 @@ export function formatGoalsOverview(result: any): string {
  */
 export function formatGoalStrategy(result: any): string {
   const plans = Array.isArray(result?.plans) ? result.plans : [];
+  const category = result?.kind === "category_spending_goal" ? result?.category_goal : null;
+  if (category) {
+    const lines = [`Meta de ${category.name}: ${money(category.spent)} usados de ${money(category.limit)}; ${money(category.remaining)} disponíveis.`];
+    if (Number(category.days_left) > 0 && category.daily_allowance != null) {
+      lines.push(`• Cabe até ${money(category.daily_allowance)} por dia nos ${category.days_left} dias que faltam.`);
+    }
+    if (category.daily_average != null) lines.push(`• Seu ritmo até agora: ${money(category.daily_average)} por dia.`);
+    if (category.projection_reliable !== false && Number(category.days_left) > 0) {
+      lines.push(Number(category.projected_overage) > 0
+        ? `• Nesse ritmo, o mês fecha em ${money(category.projected_final_spend)}, ${money(category.projected_overage)} acima do limite.`
+        : `• Nesse ritmo, o mês fecha em ${money(category.projected_final_spend)}, dentro do limite.`);
+    }
+    lines.push(`Próximo passo: ${category.next_action}`);
+    return lines.join("\n");
+  }
+  if (!plans.length && result?.goal_not_found) {
+    const names = Array.isArray(result.available_goals) ? result.available_goals.filter(Boolean) : [];
+    return names.length
+      ? `Não encontrei uma meta chamada "${result.goal_not_found}". Suas metas ativas: ${names.join(", ")}. Qual delas você quer ver?`
+      : `Não encontrei uma meta chamada "${result.goal_not_found}". Me diga o alvo e o prazo e eu monto o plano com você.`;
+  }
   if (!plans.length) {
     return "Você ainda não tem meta ativa para eu montar o plano. Me diga o alvo e o prazo e eu monto com você.";
   }
