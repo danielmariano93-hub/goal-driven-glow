@@ -38,6 +38,8 @@ export type ConversationMemory = {
   } | null;
   conversation_summary: string | null;
   references: ReferenceObject[];
+  /** `nino_dialogue_state.v1`: meta ativa, oferta e pergunta pendentes como dado (ver DialogueState.ts). */
+  dialogue_state?: unknown;
   updated_at: string;
 };
 
