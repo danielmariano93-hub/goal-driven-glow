@@ -183,6 +183,9 @@ function fallbackTelemetry(base: SemanticTelemetry | null, reason: string): Sema
   };
 }
 
+/** Resposta honesta quando a IA não consegue ler a mensagem. O registro do turno marca isso como falha. */
+export const TECHNICAL_FALLBACK_REPLY = "Não consegui processar isso com segurança agora. Pode tentar de novo em instantes?";
+
 function humanTechnicalFallback(
   input: AuthorityInput,
   reason: string,
@@ -203,7 +206,7 @@ function humanTechnicalFallback(
       period_expressions: [],
     },
     action: null,
-    direct_reply: "Não consegui processar isso com segurança agora. Pode tentar de novo em instantes?",
+    direct_reply: TECHNICAL_FALLBACK_REPLY,
     clarification_question: null,
     resolution: {
       intent: "resolved", reference: "not_applicable", time: "not_applicable",

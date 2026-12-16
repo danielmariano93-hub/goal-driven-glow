@@ -19,7 +19,7 @@ import { resolveSession } from "./SessionManager.ts";
 import { loadConversationMemory, saveConversationMemory, type ConversationMemory } from "./ConversationMemory.ts";
 import { loadWorkflow } from "./WriteWorkflowManager.ts";
 import {
-  dialogueActsFromContract, interpretConversationTurn, isProviderCapacityFailure, isProviderStructuredFailure, withoutStaleScope,
+  dialogueActsFromContract, interpretConversationTurn, isProviderCapacityFailure, isProviderStructuredFailure, TECHNICAL_FALLBACK_REPLY, withoutStaleScope,
 } from "./ConversationAuthority.ts";
 import {
   comparisonPeriodExpressions, normalizeConversationTurnContract, normalizePeriodExpressions,
@@ -799,6 +799,13 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
       };
     }
   }
+  // A pessoa vai receber o "não consegui processar" técnico: o turno falhou, mesmo com mensagem enviada.
+  // Antes ele era gravado como "done" sem erro, e os painéis e o alerta de erros não viam essas falhas.
+  const semanticTechnicalFailure = !narrowContract && !semanticProviderRecovery
+    && brain.telemetry.ok === false
+    && brain.contract?.direct_reply === TECHNICAL_FALLBACK_REPLY
+    ? `semantic_unavailable:${String(brain.telemetry.error ?? "unknown")}`.slice(0, 300)
+    : null;
   const semanticResolutionPath: HandleTurnResult["path"] = narrowContract || semanticProviderRecovery
     ? "deterministic_tool"
     : "llm";
@@ -984,7 +991,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     model: brain.telemetry.model, provider: brain.telemetry.provider,
     draft_id: merged.draft_id, result: merged.result, session_id,
     tools: merged.tools, tool_calls: merged.tool_calls,
-    error: merged.error ?? null,
+    error: merged.error ?? semanticTechnicalFailure,
     memory, topic_repo: topicRepo, topic_resolution: topicResolution,
     active_period: merged.active_period,
     comparison_period: merged.comparison_period,
