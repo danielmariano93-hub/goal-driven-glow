@@ -61,6 +61,8 @@ export const FINANCE_CORE_MODULES = [
   "categoryGoalStrategy",
   "goalPerformanceAssessment",
   "longitudinal",
+  "rumo",
+  "rumoSynthetic",
   "wealthOpportunity",
   "recurringSchedule",
   "categoryWeekdayHeatmap",

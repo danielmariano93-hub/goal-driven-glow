@@ -43,6 +43,8 @@ export * from "./metrics.ts";
 export * from "./categoryGoalStrategy.ts";
 export * from "./goalPerformanceAssessment.ts";
 export * from "./longitudinal.ts";
+export * from "./rumo.ts";
+export * from "./rumoSynthetic.ts";
 export * from "./wealthOpportunity.ts";
 export * from "./recurringSchedule.ts";
 export * from "./categoryWeekdayHeatmap.ts";
