@@ -54,7 +54,7 @@ export type DialogueResolution =
   | {
     type: "execute";
     action: DialogueAction & { goal: DialogueGoal };
-    source: "offer_accepted" | "slot_filled" | "goal_switch" | "goal_reference";
+    source: "offer_accepted" | "slot_filled" | "goal_switch" | "goal_reference" | "goal_named";
   }
   | { type: "ask_goal"; action: DialogueAction; options: string[]; source: "offer_accepted" | "goal_reference" }
   | { type: "decline"; reason: "offer_declined" };
@@ -163,7 +163,8 @@ export function goalAnswer(text: string, catalog: DialogueGoal[], options: strin
 const NEGATIVE_RX = /^(?:n[aã]o|nao|agora n[aã]o|depois|deixa|deixa pra l[aá]|n[aã]o precisa|n[aã]o quero|nem)(?:[\s,.!]|$)/i;
 
 const NEXT_STEP_RX = /\b(?:proximo passo|o que (?:eu )?(?:faco|devo fazer)|como (?:eu )?(?:chego|bato|alcanco|atinjo)|estrategia|plano)\b/;
-const GOAL_REFERENCE_RX = /\b(?:ess[ae]|dess[ae]|ness[ae]|a|da|na)\s+meta\b|\bdela\b|\bnela\b/;
+const GOAL_REFERENCE_RX = /\b(?:ess[ae]|dess[ae]|ness[ae]|a|da|na)\s+meta\b|\bdela\b|\bnela\b|\b(?:pra|para|pela|com)\s+ela\b/;
+const GOAL_WORD_RX = /\bmetas?\b/;
 const SWITCH_RX = /^e\s+(?:(?:para|pra|pro|a|o|da|do|na|no|com)\s+)?/;
 
 /**
@@ -202,6 +203,18 @@ export function resolveDialogueTurn(args: {
     }
   }
 
+  // 2b. Oferta de próximo passo aberta e a pessoa pede o próximo passo sem citar outra
+  // meta ("me dá um próximo passo pra ela"): é a mesma oferta, com outras palavras.
+  if (
+    state.pending_offer
+    && state.pending_offer.action.kind === "goal_next_step"
+    && NEXT_STEP_RX.test(folded)
+    && goalsNamedIn(text, catalog).length === 0
+  ) {
+    const goal = state.pending_offer.action.goal ?? (state.active_goal ? stripAt(state.active_goal) : null);
+    if (goal) return { type: "execute", action: { ...state.pending_offer.action, goal }, source: "offer_accepted" };
+  }
+
   // 3. "E para alimentação?" logo depois de um próximo passo: mesma intenção, outra meta.
   if (state.last_intent && SWITCH_RX.test(folded) && words.length <= 7) {
     const named = goalsNamedIn(text, catalog);
@@ -219,7 +232,40 @@ export function resolveDialogueTurn(args: {
     return askOrSingle(action, catalog, "goal_reference");
   }
 
+  // 5. "Qual o próximo passo pra meta de lazer?": pedido de próximo passo que diz o nome
+  // de UMA meta da pessoa. Não depende do entendimento livre, que às vezes não reconhece o
+  // pedido em mensagens informais.
+  if (NEXT_STEP_RX.test(folded) && GOAL_WORD_RX.test(folded)) {
+    const named = goalsNamedIn(text, catalog);
+    if (named.length === 1) {
+      return { type: "execute", action: { kind: "goal_next_step", goal: named[0] }, source: "goal_named" };
+    }
+  }
+
   return { type: "none", reason: "no_open_item" };
+}
+
+/**
+ * Meta de que o turno tratou quando o entendimento não marcou meta: a categoria do
+ * turno quando ela é o teto de gasto de uma meta da pessoa ("como tá a meta de lazer"
+ * lido como gasto em Lazer), ou a única meta que a mensagem cita junto da palavra "meta".
+ */
+export function turnGoalFallback(args: {
+  focus_category?: string | null;
+  text?: string | null;
+  catalog: DialogueGoal[];
+}): DialogueGoal | null {
+  const category = foldGoalName(clean(args.focus_category));
+  if (category) {
+    const hits = args.catalog.filter((goal) => goal.kind === "spending" && foldGoalName(goal.name) === category);
+    if (hits.length === 1) return hits[0];
+  }
+  const text = clean(args.text);
+  if (text && GOAL_WORD_RX.test(tokens(text).join(" "))) {
+    const named = goalsNamedIn(text, args.catalog);
+    if (named.length === 1) return named[0];
+  }
+  return null;
 }
 
 function stripAt(goal: DialogueGoal & { at?: string }): DialogueGoal {
