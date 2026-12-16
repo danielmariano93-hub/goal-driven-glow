@@ -31,12 +31,12 @@ export function contextFor(personaId, ref) {
 }
 
 /** Lista determinística de conversas (persona × cenário × estilo × repetição), persona a persona. */
-export function buildPlan({ personas = [], only = [], styles = "rotate", reps = 1 } = {}, ref = refDate()) {
+export function buildPlan({ personas = [], only = [], styles = "rotate", reps = 1 } = {}, ref = refDate(), extra = []) {
   const out = [];
   for (const persona of PERSONAS) {
     if (personas.length && !personas.includes(persona.id)) continue;
     const c = contextFor(persona.id, ref);
-    for (const sc of SCENARIOS) {
+    for (const sc of [...SCENARIOS, ...extra]) {
       if (only.length && !only.includes(sc.id)) continue;
       if (sc.only && !sc.only.includes(persona.id)) continue;
       if (!sc.applies(c.ctx)) continue;
@@ -116,10 +116,10 @@ export function preservesFacts(original, variant) {
 const NO_PARAPHRASE_KINDS = new Set(["chat", "vague"]);
 
 /** Roda uma conversa e devolve o resultado já avaliado. `gov` (opcional) regula a vazão por turno. */
-export async function executeConversation({ desc, ref, io, gov }) {
+export async function executeConversation({ desc, ref, io, gov, scenarios }) {
   const t0 = Date.now();
   const c = contextFor(desc.persona_id, ref);
-  const sc = SCENARIOS.find((s) => s.id === desc.scenario_id);
+  const sc = (scenarios ?? SCENARIOS).find((s) => s.id === desc.scenario_id);
   const base = { scenario_id: desc.scenario_id, persona_id: desc.persona_id, style: desc.style, rep: desc.rep, area: sc?.area, level: sc?.level };
   if (!c || !sc) return { ...base, verdict: "INFRA", why: "cenário ou persona desconhecido", layers: {}, turns: [], replies: [] };
   const conv = await io.newConversation(desc.persona_id);
@@ -164,21 +164,38 @@ export async function executeConversation({ desc, ref, io, gov }) {
  *   3. o resto, na ordem do arquivo.
  * `recent`: [{ scenario_id, verdict, at }] das últimas semanas. `ids`: cenários que existem hoje.
  */
-export function coveragePriority(recent = [], ids = []) {
+export function coveragePriority(recent = [], ids = [], opts = {}) {
+  const failing = regressionWatch(recent, ids, opts);
+  const isFailing = new Set(failing);
+  const last = new Map();
+  for (const r of recent) {
+    const at = Date.parse(r.at ?? "") || 0;
+    if (at >= (last.get(r.scenario_id) ?? -1)) last.set(r.scenario_id, at);
+  }
+  const rest = ids.filter((id) => !isFailing.has(id)).sort((a, b) => (last.get(a) ?? -1) - (last.get(b) ?? -1));
+  return [...failing, ...rest];
+}
+
+/** Cenários em vigia (vão na frente da rodada); ver coveragePriority. */
+export function regressionWatch(recent = [], ids = [], { watchDays = 0, maxWatch = Infinity, now = Date.now() } = {}) {
   const exists = new Set(ids);
   const bad = (v) => v === "WRONG" || v === "MISS";
-  const fails = new Map(), last = new Map(), lastBad = new Map();
+  const fails = new Map(), last = new Map(), lastBad = new Map(), lastFailAt = new Map();
   for (const r of recent) {
     if (!exists.has(r.scenario_id)) continue;
     const at = Date.parse(r.at ?? "") || 0;
     if (at >= (last.get(r.scenario_id) ?? -1)) { last.set(r.scenario_id, at); lastBad.set(r.scenario_id, bad(r.verdict)); }
-    if (bad(r.verdict)) fails.set(r.scenario_id, (fails.get(r.scenario_id) ?? 0) + 1);
+    if (bad(r.verdict)) { fails.set(r.scenario_id, (fails.get(r.scenario_id) ?? 0) + 1); lastFailAt.set(r.scenario_id, Math.max(at, lastFailAt.get(r.scenario_id) ?? 0)); }
   }
-  // Só continua na frente quem falhou no teste mais recente: depois de passar, volta para a fila normal.
-  const failing = [...fails.entries()].filter(([id]) => lastBad.get(id)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([id]) => id);
-  const isFailing = new Set(failing);
-  const rest = ids.filter((id) => !isFailing.has(id)).sort((a, b) => (last.get(a) ?? -1) - (last.get(b) ?? -1));
-  return [...failing, ...rest];
+  // Sem vigia: só continua na frente quem falhou no teste mais recente; depois de passar, volta para a fila normal.
+  // Com vigia (`watchDays`, a rodada diária): o que falhou nos últimos N dias volta TODO DIA, mesmo depois de passar,
+  // para confirmar que a correção publicada segurou (regressão do que foi implementado). Primeiro o que ainda falha,
+  // depois o que foi corrigido mais recentemente; no máximo `maxWatch`, para sobrar espaço para o resto.
+  const watching = ([id]) => lastBad.get(id) || (watchDays > 0 && now - (lastFailAt.get(id) ?? 0) <= watchDays * 86400e3);
+  const failing = [...fails.entries()].filter(watching)
+    .sort((a, b) => Number(!!lastBad.get(b[0])) - Number(!!lastBad.get(a[0])) || b[1] - a[1] || (lastFailAt.get(b[0]) ?? 0) - (lastFailAt.get(a[0]) ?? 0) || a[0].localeCompare(b[0]))
+    .map(([id]) => id).slice(0, maxWatch);
+  return failing;
 }
 
 /**

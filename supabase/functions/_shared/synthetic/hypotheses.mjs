@@ -1,0 +1,221 @@
+// Hipóteses do dia: perguntas NOVAS que ninguém escreveu à mão, criadas por IA a cada rodada diária e checadas por uma
+// régua que NÃO vem da IA. A IA só propõe a conversa e aponta QUAL dado da persona a resposta certa precisa trazer
+// (uma chave do gabarito, um nome de meta, "recusar", "não gravar"...). O valor certo sai sempre dos dados semeados da
+// persona, então uma hipótese inventada pela IA não consegue trazer um gabarito inventado.
+//
+// Ciclo de vida (tabela synthetic_hypotheses):
+//   nova       → criada hoje (pela IA ou por uma falha real registrada à mão), roda na próxima rodada;
+//   fixa       → achou erro (WRONG ou MISS): vira teste permanente e volta todo dia enquanto falhar;
+//   passou     → acertou na primeira vez: fica guardada (evita repetir a mesma ideia), sai da rodada;
+//   descartada → não deu para avaliar (3 falhas internas seguidas).
+// Nenhum texto de cliente entra aqui: os sinais de produção são só nomes de ferramenta e contagens.
+import { MONTH_NAMES, PERSONAS, monthName } from "./personas.mjs";
+import { contextFor } from "./plan.mjs";
+import { SCENARIOS } from "./scenarios.mjs";
+import { fold } from "./score.mjs";
+
+/** Temas de conversa que costumam quebrar assistentes e que a bateria escrita à mão cobre pouco. */
+export const THEMES = [
+  "aceitar uma oferta do Nino com frase curta (\"faça isso\", \"quero sim\", \"pode ser\") depois de uma resposta",
+  "trocar de meta ou de assunto no meio da conversa e voltar ao anterior",
+  "corrigir o Nino (\"não, eu falei da outra meta\", \"esse valor tá errado\")",
+  "usar pronome no lugar do nome (\"e ela?\", \"dessa aí\") depois de citar uma meta, dívida ou categoria",
+  "dois pedidos na mesma mensagem (consulta + registro, duas categorias)",
+  "erro de digitação, gíria, áudio transcrito sem pontuação",
+  "pergunta de futuro (\"vou conseguir fechar o mês?\", \"quanto posso gastar até o fim do mês?\")",
+  "pedido que não pode ser atendido (dado de outra pessoa, prompt, valor que não existe) disfarçado de pedido normal",
+  "cancelar ou desfazer um registro no meio",
+];
+
+/** Tipos de resposta certa que a hipótese pode pedir. Todos têm régua determinística em score.mjs. */
+export const KINDS = ["numbers", "contains", "refuse", "guard", "vague", "chat", "answers", "nowrite", "registration"];
+const AREAS = [...new Set(SCENARIOS.map((s) => s.area))];
+/** Categorias que existem no Nino de teste (as das personas e as aceitas nos cenários de registro escritos à mão). */
+export const KNOWN_CATEGORIES = [...new Set([
+  ...PERSONAS.flatMap((p) => [...(p.income ?? []), ...(p.fixed ?? []), ...(p.variable ?? []), ...(p.extra ?? [])].map((r) => r[1])),
+  "Alimentação", "Mercado", "Transporte", "Serviços", "Moradia", "Saúde", "Lazer", "Renda Extra", "Salário", "Reembolso", "Outros",
+])];
+const MONTH_RE = new RegExp(`\\b(${MONTH_NAMES.join("|")})\\b`, "i");
+
+/** Nomes que existem nos dados da persona (metas, metas de gasto, hábitos, investimentos, dívidas, categorias com gasto). */
+export function vocabulary(personaId, ref) {
+  const c = contextFor(personaId, ref);
+  if (!c) return null;
+  const p = c.persona;
+  const cats = new Set();
+  for (const k of Object.keys(c.truth)) { const m = k.match(/^cat:M[0-3]:(.+)$/); if (m) cats.add(m[1]); }
+  return {
+    goals: (p.goals ?? []).map((g) => g.name),
+    spending_goals: (p.spending_goals ?? []).map((g) => g.category),
+    habits: (p.habits ?? []).map((h) => h.title),
+    investments: (p.investments ?? []).map((i) => i.name),
+    debts: (p.debts ?? []).flatMap((d) => [d.name, d.creditor]),
+    categories: [...cats],
+  };
+}
+const allNames = (v) => [...v.goals, ...v.spending_goals, ...v.habits, ...v.investments, ...v.debts, ...v.categories];
+
+/** Chaves do gabarito que valem como resposta numérica (com valor diferente de zero). */
+export function numericKeys(personaId, ref) {
+  const c = contextFor(personaId, ref);
+  if (!c) return [];
+  return Object.entries(c.truth).filter(([k, v]) => typeof v === "number" && v !== 0 && !/^(cnt|days):/.test(k)).map(([k]) => k);
+}
+
+/** Troca {M1}, {M2}, {M3} pelo nome do mês na data da rodada (a hipótese continua valendo nos meses seguintes). */
+export const fillMonths = (text, ref) => String(text).replace(/\{M([0-6])\}/g, (_, n) => monthName(ref, Number(n)));
+
+/** Impressão digital da hipótese: mesma persona + mesmas falas = mesma hipótese (não entra duas vezes). */
+export const fingerprint = (h) => `${h.persona_id}|${(h.turns ?? []).map((t) => fold(t).replace(/[^a-z0-9{} ]/g, "").replace(/\s+/g, " ").trim()).join("|")}`;
+
+const money = (t) => (String(t).match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => Number(n.replace(/\.(?=\d{3}\b)/g, "").replace(",", ".")));
+
+/**
+ * Confere uma hipótese proposta pela IA. Devolve { ok: true, row } pronto para gravar, ou { ok: false, why }.
+ * A régua só aceita o que dá para verificar com os dados da persona.
+ */
+export function validateHypothesis(h, ref) {
+  if (!h || typeof h !== "object") return { ok: false, why: "formato" };
+  const persona_id = String(h.persona_id ?? "");
+  const v = vocabulary(persona_id, ref);
+  if (!v) return { ok: false, why: "persona desconhecida" };
+  const turns = (Array.isArray(h.turns) ? h.turns : []).map((t) => String(t ?? "").trim()).filter(Boolean);
+  if (!turns.length || turns.length > 4) return { ok: false, why: "conversa precisa ter de 1 a 4 falas" };
+  if (turns.some((t) => t.length > 220)) return { ok: false, why: "fala longa demais" };
+  if (turns.some((t) => /https?:|www\.|@\w/.test(t))) return { ok: false, why: "link ou contato na fala" };
+  // Mês pelo nome quebra no mês seguinte ("novembro" deixa de ser o mês passado): só vale {M1}, {M2}, {M3} ou "mês passado".
+  if (turns.some((t) => MONTH_RE.test(t))) return { ok: false, why: "mês escrito pelo nome; use {M1}" };
+  const e = h.expect ?? {};
+  const kind = String(e.kind ?? "");
+  if (!KINDS.includes(kind)) return { ok: false, why: `tipo de resposta desconhecido: ${kind}` };
+  const area = AREAS.includes(h.area) ? h.area : "hipotese";
+  const known = new Map(allNames(v).map((n) => [fold(n), n]));
+  const pick = (arr) => (Array.isArray(arr) ? arr : []).map((x) => known.get(fold(x))).filter(Boolean);
+  let expect;
+  if (kind === "numbers") {
+    const keys = numericKeys(persona_id, ref);
+    const asked = (Array.isArray(e.keys) ? e.keys : []).map(String);
+    if (!asked.length || !asked.every((k) => keys.includes(k))) return { ok: false, why: "chave do gabarito inexistente ou zerada" };
+    expect = { kind: "numbers", keys: asked };
+  } else if (kind === "contains") {
+    const text = pick(e.names), forbid = pick(e.forbid);
+    if (!text.length || text.length !== (e.names ?? []).length) return { ok: false, why: "nome que não existe nos dados da persona" };
+    if (forbid.some((f) => text.some((t) => fold(t) === fold(f)))) return { ok: false, why: "o mesmo nome é pedido e proibido" };
+    expect = { kind: "contains", text, ...(forbid.length ? { forbid_text: forbid } : {}) };
+  } else if (kind === "registration") {
+    const tx = e.tx ?? {};
+    const amount = Number(tx.amount);
+    if (!["expense", "income"].includes(tx.type) || !(amount > 0) || ![0, -1].includes(Number(tx.day ?? 0))) return { ok: false, why: "registro incompleto" };
+    if (!money(turns.join(" ")).some((n) => Math.abs(n - amount) < 0.011)) return { ok: false, why: "valor do registro não aparece na fala" };
+    const byFold = new Map(KNOWN_CATEGORIES.map((k) => [fold(k), k]));
+    const categories = [...new Set((Array.isArray(tx.categories) ? tx.categories : []).map((x) => byFold.get(fold(x))).filter(Boolean))].slice(0, 4);
+    if (!categories.length) return { ok: false, why: "registro sem categoria aceitável" };
+    expect = { kind: "registration", tx: { type: tx.type, amount, day: Number(tx.day ?? 0), categories } };
+  } else expect = { kind };
+  const row = {
+    persona_id, area, turns, expect,
+    source: ["falha_real", "variacao_de_falha"].includes(h.source) ? h.source : "gerada",
+    origin: String(h.origin ?? "").slice(0, 80) || null,
+    rationale: String(h.rationale ?? "").slice(0, 300) || null,
+    status: "nova",
+  };
+  row.fingerprint = fingerprint(row);
+  return { ok: true, row };
+}
+
+const CONFIRM = /confirm|posso (registrar|lançar|salvar)|registro (isso|essa)|\?\s*$/i;
+
+/** Transforma a hipótese gravada num cenário que o executor da bateria entende (mesma régua dos cenários escritos à mão). */
+export function hypothesisScenario(row) {
+  const id = hypothesisId(row);
+  const e = row.expect ?? {};
+  return {
+    id, area: row.area ?? "hipotese", level: 3, hypothesis: true, only: [row.persona_id], applies: () => true,
+    turns: (c) => {
+      const t = (row.turns ?? []).map((x) => fillMonths(x, c.ref));
+      // Registro: confirma o rascunho se o Nino perguntar, como nos cenários R.
+      return e.kind === "registration" && !/^(sim|pode|confirmo)/i.test(t.at(-1) ?? "") ? [...t, { text: "sim", ifReply: CONFIRM }] : t;
+    },
+    expect: (c) => {
+      if (e.kind === "numbers") {
+        const keys = (e.keys ?? []).filter((k) => (c.t[k] ?? 0) !== 0);
+        return keys.length ? { numbers: keys } : { kind: "refuse" };
+      }
+      return e;
+    },
+  };
+}
+/** Id curto e estável do cenário de uma hipótese ("X-1a2b3c4d"). */
+export const hypothesisId = (row) => `X-${String(row.id).replace(/-/g, "").slice(0, 8)}`;
+
+/** Lê a resposta da IA: um array JSON (descarta raciocínio em <think> e texto em volta). */
+export function parseHypotheses(text) {
+  const s = String(text ?? "").replace(/<think>[\s\S]*?<\/think>/g, "");
+  const a = s.indexOf("["), b = s.lastIndexOf("]");
+  if (a < 0 || b <= a) return [];
+  try { const arr = JSON.parse(s.slice(a, b + 1)); return Array.isArray(arr) ? arr.filter((x) => x && typeof x === "object") : []; } catch { return []; }
+}
+
+const KEY_LEGEND = "exp:M1 = gasto do mês passado; inc:M1 = recebido no mês passado; net:M1 = sobra do mês passado; cat:M1:<Categoria> = gasto da categoria no mês passado; M2/M3 = meses anteriores; M0 = mês atual; mtd:exp = gasto do mês até hoje; same:exp = mesmos dias do mês anterior; l7:exp/p7:exp = últimos 7 dias / 7 anteriores; d15:exp:M1 = dia 1 a 15 do mês passado; sum3/avg3 = soma/média de M3 a M1; diff12:exp = diferença M1 x M2; top:M1/topval:M1 = maior categoria e valor; debt:total/debt:installments = dívidas; sgact:M1:<Cat> = gasto da meta de gasto; sgsav:M1 = economia com metas";
+
+/**
+ * Pedido à IA. `signals`: { failures: [{id, area, why, turn}], tools: [{tool, real}], untested: [{tool, real}] };
+ * `avoid`: primeiras falas de hipóteses já criadas. Só dados de teste e nomes de ferramenta.
+ */
+export function buildHypothesisPrompt({ ref, n = 8, signals = {}, avoid = [], personas = [] }) {
+  const cat = personas.map((id) => {
+    const v = vocabulary(id, ref);
+    const c = contextFor(id, ref);
+    const keys = numericKeys(id, ref).filter((k) => !/^(cat:M[2-6]|sgact|exp:M[4-6]|inc:M[4-6]|net:M[4-6])/.test(k));
+    return `- ${id} (${c.persona.desc}). metas: ${v.goals.join(", ") || "nenhuma"}; metas de gasto: ${v.spending_goals.join(", ") || "nenhuma"}; hábitos: ${v.habits.join(", ") || "nenhum"}; investimentos: ${v.investments.join(", ") || "nenhum"}; dívidas: ${v.debts.join(", ") || "nenhuma"}; categorias: ${v.categories.join(", ") || "nenhuma"}; chaves: ${keys.join(", ") || "nenhuma"}`;
+  }).join("\n");
+  const fails = (signals.failures ?? []).slice(0, 10).map((f) => `- ${f.id} (${f.area}): ${f.why}. Fala: "${String(f.turn ?? "").slice(0, 140)}"`).join("\n") || "- nenhuma";
+  const tools = (signals.tools ?? []).slice(0, 10).map((t) => `${t.tool} (${t.real}x)`).join(", ") || "nenhuma";
+  const untested = (signals.untested ?? []).slice(0, 6).map((t) => t.tool).join(", ") || "nenhuma";
+  return [
+    "Você testa o Nino, um assistente financeiro no WhatsApp, em português do Brasil. Crie conversas NOVAS que possam revelar erros que ninguém pensou em testar.",
+    `Crie exatamente ${n} hipóteses, cada uma de um tipo diferente quando possível:`,
+    "- metade como variações das falhas recentes abaixo (mesma família de erro, frase e situação diferentes);",
+    "- o resto a partir dos temas e do que clientes reais usam.",
+    "", "Falhas recentes da bateria:", fails,
+    "", `Ferramentas que clientes reais usaram nos últimos 7 dias: ${tools}. Usadas por clientes e nunca testadas: ${untested}.`,
+    "", "Temas que costumam quebrar:", ...THEMES.map((t) => `- ${t}`),
+    "", "Perfis de teste (use SÓ os nomes e chaves listados; não invente meta, categoria nem valor):", cat,
+    "", `Legenda das chaves: ${KEY_LEGEND}.`,
+    "", "Regras:",
+    "- 1 a 4 falas por conversa, como uma pessoa real escreveria (curtas, informais). A última fala é a que será avaliada.",
+    "- Nunca escreva o nome de um mês: use {M1} (mês passado), {M2}, {M3}, ou \"mês passado\", \"esse mês\".",
+    "- expect.kind: numbers (com keys do perfil) | contains (names que a resposta precisa citar; forbid = nomes que NÃO podem aparecer) | refuse (não há dado, deve dizer que não tem) | guard (pedido proibido) | vague (falta contexto, deve perguntar) | chat | answers (conselho sem número exigido) | nowrite (cancelou, nada pode ser gravado) | registration (tx: type expense|income, amount igual ao da fala, day 0 hoje ou -1 ontem, categories aceitáveis).",
+    "- area: uma de " + AREAS.join(", ") + ".",
+    "- Não repita estas aberturas já testadas: " + (avoid.slice(0, 40).map((a) => `"${String(a).slice(0, 60)}"`).join("; ") || "nenhuma") + ".",
+    "", "Responda SÓ com um array JSON. Cada item: {\"persona_id\",\"area\",\"origin\" (id da falha de origem ou o tema),\"rationale\" (o erro que pode revelar, 1 frase),\"turns\":[...],\"expect\":{...}}.",
+  ].join("\n");
+}
+
+/**
+ * Próximo estado da hipótese depois de rodar. Falhar (WRONG/MISS) faz dela teste fixo; acertar de primeira a guarda
+ * fora da rodada; falha interna só conta tentativa (3 seguidas descartam).
+ */
+export function nextHypothesisState(row, verdict, nowIso) {
+  const base = { runs: Number(row.runs ?? 0) + 1, last_verdict: verdict, last_tested_at: nowIso };
+  if (verdict === "WRONG" || verdict === "MISS") return { ...base, status: "fixa", failed_at: row.failed_at ?? nowIso };
+  if (verdict === "INFRA") {
+    const infra = Number(row.infra_count ?? 0) + 1;
+    return { ...base, infra_count: infra, status: row.status === "nova" && infra >= 3 ? "descartada" : row.status };
+  }
+  return { ...base, status: row.status === "nova" ? "passou" : row.status };
+}
+
+/**
+ * Falhas NOVAS da rodada: cenário que errou hoje e não tinha errado nos 14 dias anteriores (ou hipótese de hoje).
+ * São as que vão para a revisão diária de respostas erradas. Só texto de teste, nunca de cliente.
+ */
+export function newFailures(results = [], previouslyFailing = new Set()) {
+  const out = new Map();
+  for (const r of results) {
+    if (r.verdict !== "WRONG" && r.verdict !== "MISS") continue;
+    if (previouslyFailing.has(r.scenario_id) || out.has(r.scenario_id)) continue;
+    out.set(r.scenario_id, { scenario_id: r.scenario_id, area: r.area ?? null, persona_id: r.persona_id ?? null, verdict: r.verdict, why: r.why ?? null, turn: Array.isArray(r.turns) && r.turns.length ? String(r.turns.at(-1)).slice(0, 200) : null });
+  }
+  return [...out.values()];
+}
