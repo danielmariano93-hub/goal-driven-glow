@@ -314,6 +314,25 @@ describe("estado estruturado da conversa — chave ligada (conversation_state_v1
     expect(db.runs.at(-1)?.context_layers?.turn_trace?.notes).toContain("named_goal_next_step");
   });
 
+  it("rodada de 16/12 (M01 com erros): pedido de próximo passo classificado como decisão vai ao próximo passo da meta", async () => {
+    brain.script = () => contract({
+      advisory_kind: "decision", canonical_request: "Sugestão de próximo passo objetivo para a meta de dízimo",
+      focus: { category: null, merchant: null, goal: "dízimo", period_expression: null, period_expressions: [] },
+    });
+    const next = await say("me traga uma sugsetão de prxóimo passo pra meta de dizimo");
+    expect(next.executed_calls?.map((call: any) => call.tool_name)).toEqual(["get_goal_strategy"]);
+    expect(db.runs.at(-1)?.context_layers?.turn_trace?.notes).toContain("named_goal_next_step");
+  });
+
+  it("decisão de verdade ('comprar ou guardar') com meta continua sendo decisão", async () => {
+    brain.script = () => contract({
+      advisory_kind: "decision", canonical_request: "Devo comprar um celular ou guardar para a meta de dízimo?",
+      focus: { category: null, merchant: null, goal: "dízimo", period_expression: null, period_expressions: [] },
+    });
+    await say("compro um celular ou guardo pra meta de dizimo?");
+    expect(db.runs.at(-1)?.context_layers?.turn_trace?.notes ?? []).not.toContain("named_goal_next_step");
+  });
+
   it("rodada de 16/12 (K05): pedido informal que diz a meta vai direto ao próximo passo dela", async () => {
     brain.script = () => genericOfferBrain();
     const next = await say("ahn, qual o próximo passo pra meta de lazer sabe");

@@ -165,6 +165,15 @@ const NEGATIVE_RX = /^(?:n[aã]o|nao|agora n[aã]o|depois|deixa|deixa pra l[aá]
 const NEXT_STEP_RX = /\b(?:proximo passo|o que (?:eu )?(?:faco|devo fazer)|como (?:eu )?(?:chego|bato|alcanco|atinjo)|estrategia|plano)\b/;
 const GOAL_REFERENCE_RX = /\b(?:ess[ae]|dess[ae]|ness[ae]|a|da|na)\s+meta\b|\bdela\b|\bnela\b|\b(?:pra|para|pela|com)\s+ela\b/;
 const GOAL_WORD_RX = /\bmetas?\b/;
+const PLAIN_NEXT_STEP_RX = /\b(?:proximo passo|o que (?:eu )?(?:faco|devo fazer))\b/;
+
+/**
+ * O pedido (já normalizado pelo intérprete, sem erros de digitação) é de próximo passo, e não
+ * uma escolha entre opções. Usado quando o intérprete classifica "próximo passo da meta X" como decisão.
+ */
+export function asksPlainNextStep(text: string): boolean {
+  return PLAIN_NEXT_STEP_RX.test(tokens(text).join(" "));
+}
 const SWITCH_RX = /^e\s+(?:(?:para|pra|pro|a|o|da|do|na|no|com)\s+)?/;
 
 /**
