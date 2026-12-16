@@ -313,6 +313,40 @@ const PROVIDER_OR_INTERNAL = [
 const MORAL = [/\bvocê (gastou|torrou) demais\b/i, /\birresponsáve/i, /\bfalta de (disciplina|controle)\b/i, /\bdevia ter\b/i];
 const FALSE_ACTION = [/\b(registrei|anotei|lancei|agendei|salvei|cadastrei|alterei|exclu[íi])\b/i];
 
+const foldText = (value: string) => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Meta de gasto por categoria que a execução respondeu (resultado de get_goal_strategy). */
+function categoryGoalIn(evidence: unknown[]): any | null {
+  for (const item of evidence ?? []) {
+    const goal = (item as any)?.category_goal;
+    if (goal && typeof goal === "object" && typeof goal.name === "string") return goal;
+  }
+  return null;
+}
+
+/** Meta de guardar única que a execução respondeu (um só plano). */
+function singlePlanGoalName(evidence: unknown[]): string | null {
+  for (const item of evidence ?? []) {
+    const plans = (item as any)?.plans;
+    if (Array.isArray(plans) && plans.length === 1 && typeof plans[0]?.goalName === "string") return plans[0].goalName;
+  }
+  return null;
+}
+
+// "Dentro do limite", "no ritmo (certo)", "no caminho certo", "sob controle" como AFIRMAÇÃO sobre a meta.
+// "No ritmo atual/de hoje, fecha em..." descreve a projeção e não é afirmação de que está bem.
+const ON_TRACK_CLAIM = /(dentro do limite|no ritmo(?: certo)?(?!\s+(?:atual|de|deste|desta|do|da|dos|que|em)\b)|no caminho certo|sob controle|tudo certo com)/gi;
+// Condição ("pra fechar dentro do limite", "se mantiver ... no ritmo") não é afirmação.
+const CONDITIONAL_BEFORE = /\b(para|pra|se|precisa|consegue|conseguir|voltar|volta|ficar|fique|fechar|caber)\b[^.!?\n]{0,30}$/i;
+
+function claimsOnTrack(text: string): boolean {
+  for (const m of text.matchAll(ON_TRACK_CLAIM)) {
+    const before = text.slice(Math.max(0, (m.index ?? 0) - 40), m.index ?? 0);
+    if (!CONDITIONAL_BEFORE.test(before)) return true;
+  }
+  return false;
+}
+
 export function guardComposedReply(args: {
   text: string;
   input: ComposeInput;
@@ -373,6 +407,22 @@ export function guardComposedReply(args: {
     if (bodyMoney.length && !citedNumbers(text).some((n) => n.kind === "money" && matchesEvidence(n.value, bodyMoney))) {
       push("headline_number_missing");
     }
+  }
+
+  // A resposta sobre UMA meta tem de dizer qual meta é: sem o nome, a pessoa não sabe se o Nino
+  // entendeu (rodada de 16/12: "próximo passo da meta de mercado" voltou sem a palavra Mercado).
+  const goal = categoryGoalIn(input.evidence ?? []);
+  const goalName = goal?.name ?? singlePlanGoalName(input.evidence ?? []);
+  if (goalName && input.kind !== "conversation" && input.kind !== "recovery"
+    && foldText(input.deterministic_body).includes(foldText(goalName)) && !foldText(text).includes(foldText(goalName))) {
+    push("goal_name_missing");
+  }
+  // Meta de gasto com ritmo acima do que cabe por dia ou com estouro projetado: dizer que está
+  // "dentro do limite" ou "no ritmo" inverte o fato (rodada de 16/12: R$ 48,51/dia contra R$ 8,26/dia).
+  if (goal && goal.forecast !== "closed" && (goal.pace_above_allowance === true || Number(goal.projected_overage) > 0
+    || ["at_risk", "attention", "exceeded", "at_limit"].includes(String(goal.forecast)))
+    && claimsOnTrack(text)) {
+    push("goal_status_contradicts_evidence");
   }
 
   // Explicação de aviso: afirmar "negativo" onde o aviso e os fatos não dizem isso é causa inventada.

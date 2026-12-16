@@ -164,8 +164,16 @@ export function formatGoalStrategy(result: any): string {
     if (Number(category.days_left) > 0 && category.daily_allowance != null) {
       lines.push(`• Cabe até ${money(category.daily_allowance)} por dia nos ${category.days_left} dias que faltam.`);
     }
-    if (category.daily_average != null) lines.push(`• Seu ritmo até agora: ${money(category.daily_average)} por dia.`);
-    if (category.projection_reliable !== false && Number(category.days_left) > 0) {
+    const paceAbove = category.pace_above_allowance === true;
+    if (category.daily_average != null) {
+      lines.push(paceAbove
+        ? `• Seu ritmo até agora: ${money(category.daily_average)} por dia, acima do que cabe por dia.`
+        : `• Seu ritmo até agora: ${money(category.daily_average)} por dia.`);
+    }
+    // "Dentro do limite" ao lado de um ritmo acima do que cabe por dia se contradiz: só a projeção
+    // de estouro é dita nesse caso; a de fechar no limite depende de o gasto cair.
+    if (category.projection_reliable !== false && Number(category.days_left) > 0
+      && (Number(category.projected_overage) > 0 || !paceAbove)) {
       lines.push(Number(category.projected_overage) > 0
         ? `• Nesse ritmo, o mês fecha em ${money(category.projected_final_spend)}, ${money(category.projected_overage)} acima do limite.`
         : `• Nesse ritmo, o mês fecha em ${money(category.projected_final_spend)}, dentro do limite.`);
