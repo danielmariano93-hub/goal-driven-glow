@@ -178,7 +178,7 @@ export function buildComposerPrompt(input: ComposeInput): { system: string; user
     "- Nunca escreva códigos técnicos de status (at_risk, on_track, over_limit, exceeded, ok...). Traduza: at_risk = \"em risco\", on_track = \"no ritmo\", over_limit = \"estourou o limite\".",
     "- Não diga que registrou, alterou ou agendou nada: você só conversa sobre o que já está nos fatos.",
     input.allow_offer
-      ? "- No máximo UMA pergunta ou oferta de próximo passo, no final, específica ao assunto. Oferta sempre no formato \"Quer que eu …?\" (ex.: \"Quer que eu compare com o mês passado?\"), para que um \"sim\" do usuário seja entendido."
+      ? "- No máximo UMA pergunta ou oferta de próximo passo, no final, específica ao assunto. Oferta sempre no formato \"Quer que eu …?\" (ex.: \"Quer que eu compare com o mês passado?\"), para que um \"sim\" do usuário seja entendido. Ofereça só o que você consegue fazer numa conversa: comparar, detalhar, simular, calcular o próximo passo de uma meta, explicar como fazer. Nunca ofereça criar lembrete, alerta ou aviso, agendar ou programar débito, aporte ou pagamento, nem mover dinheiro: isso você não faz."
       : "- Não termine com oferta de próximo passo; no máximo uma pergunta se for realmente necessária.",
     "- LAYOUT (vale para app e WhatsApp): a mensagem precisa ser fácil de ler no celular.",
     "  • Use *negrito* com UM asterisco de cada lado (nunca **) no número principal e nos nomes-chave (categoria, meta).",
@@ -312,6 +312,29 @@ const PROVIDER_OR_INTERNAL = [
 ];
 const MORAL = [/\bvocê (gastou|torrou) demais\b/i, /\birresponsáve/i, /\bfalta de (disciplina|controle)\b/i, /\bdevia ter\b/i];
 const FALSE_ACTION = [/\b(registrei|anotei|lancei|agendei|salvei|cadastrei|alterei|exclu[íi])\b/i];
+
+// Oferta final de uma ação que o Nino não executa (rodada de 16/12: ~1 em 5 respostas sintéticas terminava em
+// "Quer que eu registre um lembrete diário desse limite?" ou "Quer que eu agende o débito automático?"). Um "sim" a
+// isso leva a conversa a um beco: não existe lembrete criado pela conversa nem agendamento bancário.
+const UNSUPPORTED_OFFER = /\b(?:quer|deseja|gostaria)\s+que\s+eu\b[^?]{0,140}?(?:\b(?:lembrete|alerta|notifica[cç][aã]o)s?\b|\b(?:agend(?:e|ar|o|amento)|program(?:e|ar|o)|automatiz\w*)\b|\bd[eé]bito autom[aá]tico\b|\b(?:transfira|pague|invista|aplique|mova|movimente)\b|\bte (?:lembr|avis)\w*)[^?]*\?\s*$/i;
+
+/**
+ * Tira a pergunta final que oferece uma ação que o Nino não faz, mantendo o resto da resposta.
+ * Só mexe na ÚLTIMA frase e só quando ela é essa oferta; "Quer que eu explique como programar o débito no banco?" fica,
+ * porque explicar é algo que o Nino faz.
+ */
+export function dropUnsupportedOffer(text: string): { text: string; removed: boolean } {
+  const trimmed = String(text ?? "").replace(/\s+$/, "");
+  const parts = trimmed.split(/(?<=[.!?…])\s+|\n+/);
+  const last = (parts.at(-1) ?? "").trim();
+  if (!last || !UNSUPPORTED_OFFER.test(last) || /\b(?:explique|explicar|detalhe|detalhar|mostre|mostrar)\s+como\b/i.test(last)) {
+    return { text, removed: false };
+  }
+  const idx = trimmed.lastIndexOf(last);
+  const rest = trimmed.slice(0, idx).replace(/\s+$/, "");
+  if (!rest || !/[\p{L}\d]/u.test(rest)) return { text, removed: false };
+  return { text: rest, removed: true };
+}
 
 const foldText = (value: string) => String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
@@ -541,7 +564,9 @@ export async function composeConversationalReply(input: ComposeInput): Promise<C
 
   let parsed: any = null;
   try { parsed = JSON.parse(result.arguments); } catch { /* handled below */ }
-  const text = humanizeStatusCodes(String(parsed?.reply ?? "").trim().replace(/^["“]|["”]$/g, ""));
+  const raw = humanizeStatusCodes(String(parsed?.reply ?? "").trim().replace(/^["“]|["”]$/g, ""));
+  const offerCheck = dropUnsupportedOffer(raw);
+  const text = offerCheck.text;
   const notes = input.capture_memory ? sanitizeRelationshipNotes(parsed?.remember) : [];
   const guard = guardComposedReply({ text, input });
   if (!guard.ok) {
@@ -553,7 +578,7 @@ export async function composeConversationalReply(input: ComposeInput): Promise<C
     version: COMPOSER_VERSION,
     mode: "composed",
     text,
-    reason: null,
+    reason: offerCheck.removed ? "unsupported_offer_removed" : null,
     violations: [],
     notes,
     telemetry,
