@@ -463,6 +463,12 @@ describe("regras do estado (puras)", async () => {
     expect(resolveDialogueTurn({ text: "quero sim, pra dizimo e alimentação", state: offer, catalog, hasPendingWrite: false }).type).not.toBe("execute");
   });
 
+  it("oferta de próximo passo para uma meta e 'quero sim pra meta de X' com outra meta: vale a meta dita (M06, telegráfico)", () => {
+    const offer = { ...emptyDialogueState(now), pending_offer: { action: { kind: "goal_next_step" as const, goal: catalog[0] }, offered_at: now.toISOString() } };
+    expect(resolveDialogueTurn({ text: "quero sim pra meta de alimentação", state: offer, catalog, hasPendingWrite: false }))
+      .toMatchObject({ type: "execute", action: { goal: { name: "Alimentação" } }, source: "offer_accepted" });
+  });
+
   it("estado de outra versão é descartado", () => {
     expect(normalizeDialogueState({ version: "x", active_goal: { name: "Lazer" } }, now).active_goal).toBeNull();
   });
