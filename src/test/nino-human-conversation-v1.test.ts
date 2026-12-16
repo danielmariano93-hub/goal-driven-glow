@@ -435,9 +435,12 @@ describe("release hardening from the live human E2E", () => {
     expect(literal?.focus.category).toBe("Lazer");
   });
 
-  it("closed compiler refuses a month it cannot represent instead of defaulting", async () => {
+  it("closed compiler carries a named month instead of defaulting to the current period", async () => {
     const { compileDeterministicConversationTurn } = await import("../../supabase/functions/_shared/agent/core/DeterministicConversationCompiler");
-    expect(compileDeterministicConversationTurn({ text: "quanto gastei com lazer em agosto?", memory: null })).toBeNull();
+    // Até 16/12 a recuperação recusava o mês; agora ele vira o próprio período, nunca o mês corrente.
+    const contract = compileDeterministicConversationTurn({ text: "quanto gastei com lazer em agosto?", memory: null });
+    expect(contract?.focus?.period_expressions).toEqual(["agosto"]);
+    expect(compileDeterministicConversationTurn({ text: "quanto gastei com lazer na semana do dia 12?", memory: null })).toBeNull();
   });
 
   it("closed compiler refuses compound messages instead of dropping the second request", async () => {

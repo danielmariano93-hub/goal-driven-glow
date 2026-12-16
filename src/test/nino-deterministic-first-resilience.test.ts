@@ -312,3 +312,29 @@ describe("Nino provider resilience — 429 não dispara retry cego no mesmo prov
     expect(workflow).toContain("https://api.groq.com/openai/v1/models");
   });
 });
+
+describe("recuperação com mês dito pelo nome (rodada de 16/12, H10)", () => {
+  const compile = (text: string) => compileDeterministicConversationTurn({ text, memory: null });
+
+  it("'quanto torrei com lazer em novembro?' vira leitura de Lazer em novembro", () => {
+    const c = compile("quanto torrei com lazer em novembro?");
+    expect(c?.focus?.category).toBe("Lazer");
+    expect(c?.focus?.period_expressions).toEqual(["novembro"]);
+    expect(c?.financial_read?.queries?.[0]?.metric).toBe("expense_amount");
+  });
+
+  it("guarda o ano quando a pessoa diz e devolve 'março' com cedilha", () => {
+    expect(compile("quanto gastei com mercado em março de 2025?")?.focus?.period_expressions).toEqual(["março de 2025"]);
+  });
+
+  it("dois meses, semana ou sinônimo de categoria continuam sem recuperação", () => {
+    expect(compile("quanto gastei com lazer em novembro e dezembro?")).toBeNull();
+    expect(compile("quanto gastei com mercado em novembro e em outubro juntos?")).toBeNull();
+    expect(compile("quanto gastei com lazer na semana passada?")).toBeNull();
+    expect(compile("quanto gastei com delivery em novembro?")).toBeNull();
+  });
+
+  it("intervalo de meses segue a gramática de intervalo", () => {
+    expect(compile("quanto gastei com lazer de janeiro a março?")?.focus?.period_expressions).toEqual(["de janeiro a março"]);
+  });
+});

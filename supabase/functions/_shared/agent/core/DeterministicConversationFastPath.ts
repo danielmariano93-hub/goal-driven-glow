@@ -347,6 +347,9 @@ function transactionMaintenanceFastPath(input: DeterministicFastPathInput): Cano
   return null;
 }
 
+// Um mês só, pelo nome, com ano opcional; "de janeiro a março" fica com a gramática de intervalo.
+const NAMED_MONTH_RX = /\b(?:em|de|no mes de)\s+((?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+\d{4})?)\b(?!\s+(?:a|ate)\s)/;
+
 function simpleReadFastPath(input: DeterministicFastPathInput): CanonicalConversationTurnContract | null {
   const text = String(input.text ?? "").trim();
   const t = norm(text);
@@ -359,8 +362,14 @@ function simpleReadFastPath(input: DeterministicFastPathInput): CanonicalConvers
   const category = hinted && t.includes(norm(hinted)) ? hinted : null;
   if (hinted && !category) return null;
   const periodMatch = text.match(/\b(m[eê]s passado|m[eê]s anterior|este m[eê]s|esse m[eê]s|hoje|ontem|[uú]ltimos?\s+(?:\d+|cinco|sete|seis|quatro|tr[eê]s|dois|oito|nove|dez|doze)\s+meses|de\s+(?:janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\s+a\s+(?:janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro))\b/i);
-  const period = periodMatch?.[1] ?? null;
-  // A month the closed grammar did not capture ("em agosto") must not be
+  // Mês dito pelo nome ("em novembro", "de novembro de 2025"): vira o próprio período,
+  // resolvido pelo mesmo resolvedor de datas do caminho normal. Antes a recuperação
+  // devolvia nada e a pessoa recebia "não consegui processar" quando a IA falhava
+  // (rodada de 16/12, H10 "quanto torrei com lazer em novembro?").
+  const monthsSaid = t.match(/\b(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/g) ?? [];
+  const namedMonth = periodMatch || monthsSaid.length !== 1 ? null : NAMED_MONTH_RX.exec(t);
+  const period = periodMatch?.[1] ?? (namedMonth ? namedMonth[1].replace(/\bmarco\b/, "março") : null);
+  // A month the closed grammar did not capture must not be
   // silently replaced by the implicit/current period.
   if (!period && /\b(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|semana|dia\s+\d{1,2}|\d{1,2}\/\d{1,2})\b/.test(t)) {
     return null;
@@ -409,7 +418,7 @@ function simpleReadFastPath(input: DeterministicFastPathInput): CanonicalConvers
     });
   }
 
-  if (/\bquanto\b.*\bgastei\b/.test(t) && (category || memory?.active_category)) {
+  if (/\bquanto\b.*\b(?:gastei|torrei|queimei|desembolsei)\b/.test(t) && (category || memory?.active_category)) {
     const inherited = !category && !!memory?.active_category;
     const cat = category ?? memory?.active_category ?? null;
     if (!cat) return null;
