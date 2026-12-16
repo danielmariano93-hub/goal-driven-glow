@@ -1625,12 +1625,16 @@ export function categoryGoalNextStep(goal: any) {
   const overage = r2(goal.projected_overage ?? Math.max(0, projected - limit));
   const forecast = String(goal.forecast ?? categoryGoalForecast("", spent, limit));
   const reliable = goal.projection_reliable !== false;
+  // Média diária acima do que ainda cabe por dia: a meta só fecha no limite se o gasto cair.
+  // Rodada de 16/12: R$ 48,51/dia contra R$ 8,26/dia virou "você está no ritmo certo".
+  const paceAboveAllowance = spent <= limit + 0.009 && daysLeft > 0
+    && dailyAverage != null && dailyAllowance != null && dailyAverage > dailyAllowance + 0.009;
   let next_action: string;
   if (spent > limit + 0.009) {
     next_action = `Segure novos gastos em ${goal.name} até o fim do mês: o limite já passou em ${brlPlain(spent - limit)}.`;
   } else if (daysLeft <= 0) {
     next_action = `O período de ${goal.name} está fechando com ${brlPlain(remaining)} de sobra.`;
-  } else if (forecast === "at_risk" || forecast === "attention" || forecast === "at_limit" || (reliable && overage > 0)) {
+  } else if (paceAboveAllowance || forecast === "at_risk" || forecast === "attention" || forecast === "at_limit" || (reliable && overage > 0)) {
     next_action = `Gaste no máximo ${brlPlain(dailyAllowance ?? 0)} por dia em ${goal.name} nos próximos ${daysLeft} dias para fechar dentro do limite`
       + (dailyAverage != null ? ` (hoje a média é ${brlPlain(dailyAverage)} por dia).` : ".");
   } else {
@@ -1649,6 +1653,7 @@ export function categoryGoalNextStep(goal: any) {
       projected_final_spend: projected,
       projected_overage: overage,
       projection_reliable: reliable,
+      pace_above_allowance: paceAboveAllowance,
       forecast,
       next_action,
     },

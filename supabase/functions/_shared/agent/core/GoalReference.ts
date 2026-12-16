@@ -97,5 +97,7 @@ export function activeGoalFromTurn(args: {
 /** Oferta do Nino que transforma o andamento de uma meta em próximo passo. */
 export function isGoalNextStepOffer(sentence: string): boolean {
   const text = String(sentence ?? "").toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
-  return /proximo passo/.test(text) && /\bmeta\b/.test(text);
+  // "nessas metas" (plural) também é oferta: rodada de 16/12 (K03, telegráfico) perdeu a oferta e o "pode fazer"
+  // foi resolvido sem ela, escolhendo outra meta.
+  return /proximo passo/.test(text) && /\bmetas?\b/.test(text);
 }
