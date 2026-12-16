@@ -66,10 +66,20 @@ describe("cenários K: contexto da conversa", () => {
     expect(good.res.verdict).toBe("CORRECT");
   });
 
-  it("K02: quando o Nino não pergunta a meta, a resposta de uma palavra nem é enviada e a régua olha a primeira resposta", async () => {
-    const { sent, res } = await run("K02", () => WRONG_ANSWER);
-    expect(sent).toEqual(["me dá um próximo passo pra uma das minhas metas"]);
-    expect(res.verdict).toBe("WRONG");
+  it("K02: quando o Nino escolhe sozinho uma das metas, a resposta de uma palavra nem é enviada e qualquer meta da pessoa vale", async () => {
+    const picked = await run("K02", () => WRONG_ANSWER);
+    expect(picked.sent).toEqual(["me dá um próximo passo pra uma das minhas metas"]);
+    expect(picked.res.verdict).toBe("CORRECT");
+    const noGoal = await run("K02", () => "Separe R$ 50,00 por semana e acompanhe seus gastos com atenção nos próximos dias.");
+    expect(noGoal.res.verdict).not.toBe("CORRECT");
+  });
+
+  it("K02: quando o Nino pergunta qual meta e recebe 'Lazer', tem de responder sobre Lazer", async () => {
+    const bad = await run("K02", (_t, n) => [ASK_GOAL, WRONG_ANSWER][n - 1]);
+    expect(bad.sent).toEqual(["me dá um próximo passo pra uma das minhas metas", "Lazer"]);
+    expect(bad.res.verdict).toBe("WRONG");
+    const good = await run("K02", (_t, n) => [ASK_GOAL, GOOD_LAZER][n - 1]);
+    expect(good.res.verdict).toBe("CORRECT");
   });
 
   it("K05: trocar de Lazer para Alimentação responde sobre Alimentação, não Dízimo", async () => {

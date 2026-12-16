@@ -94,6 +94,7 @@ import {
   type DialogueState,
   goalNextStepOfferText,
   loadGoalCatalog,
+  namedGoalReferenceContract,
   nextDialogueState,
   normalizeDialogueState,
   offerGoalFromReply,
@@ -978,10 +979,18 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
       session_id, memory, topic_repo: topicRepo, topic_resolution: topicResolution,
     });
   }
-  const contract: CanonicalConversationTurnContract = applyImplicitPeriodToClarification(
+  let contract: CanonicalConversationTurnContract = applyImplicitPeriodToClarification(
     brain.contract,
     brainText,
   );
+  if (goalReferenceEnabled && contract.reference?.target === "goal") {
+    const catalog = dialogue?.catalog ?? await loadGoalCatalog(sb, input.user_id).catch(() => [] as DialogueGoal[]);
+    const named = namedGoalReferenceContract(contract, catalog);
+    if (named) {
+      contract = named;
+      TURN_TRACES.get(input)?.notes.push("named_goal_reference");
+    }
+  }
 
   const groundedTurn = groundTurnContract(contract, memory);
   if (!groundedTurn.ok) {
