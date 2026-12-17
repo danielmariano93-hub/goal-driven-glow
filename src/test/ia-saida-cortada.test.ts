@@ -2,6 +2,7 @@
 // IA chegou cortada ("json_truncated") nas duas tentativas. Estes testes cobrem:
 // 1) o registro de ONDE a resposta foi cortada (só nomes de campos, nunca texto);
 // 2) o teste controlado do modo de pensamento do Qwen 3.8, ligado só por variável de ambiente.
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callStructuredFunction, groqQwen38ReasoningEffort } from "../../supabase/functions/_shared/ai-structured.ts";
 import { diagnoseStructuredFailure, truncationPoint } from "../../supabase/functions/_shared/ai-schema-diagnosis.ts";
@@ -105,5 +106,33 @@ describe("modo de pensamento do Qwen 3.8: experimento só nos usuários sintéti
     expect(read("agent/core/ConversationAuthority.ts")).toMatch(/channel: input\.channel \?\? null/);
     expect(read("agent/v3/SemanticAuthorityV3.ts")).toMatch(/channel: input\.channel \?\? null/);
     expect(read("agent/v3/SemanticInterpreterV3.ts")).toMatch(/channel: input\.channel \?\? null/);
+  });
+});
+
+describe("experimento de 17/12: Qwen 3.8 sem pensamento como principal só nos sintéticos", () => {
+  const prod = { NINO_SEMANTIC_PRIMARY_MODEL: "qwen/qwen3.6-27b", NINO_SEMANTIC_REVIEW_MODEL: "qwen/qwen3.8-27b" };
+
+  it("sintéticos trocam a ordem; clientes reais não mudam", async () => {
+    const { semanticModelsFor } = await import("../../supabase/functions/_shared/agent/v3/SemanticAuthorityV3.ts");
+    vi.stubGlobal("Deno", envWith(prod));
+    expect(semanticModelsFor("simulator", null)).toEqual({ primary: "qwen/qwen3.8-27b", review: "qwen/qwen3.6-27b" });
+    expect(semanticModelsFor("whatsapp", null)).toEqual({ primary: "qwen/qwen3.6-27b", review: "qwen/qwen3.8-27b" });
+    expect(semanticModelsFor("app", null)).toEqual({ primary: "qwen/qwen3.6-27b", review: "qwen/qwen3.8-27b" });
+    expect(semanticModelsFor(null, null)).toEqual({ primary: "qwen/qwen3.6-27b", review: "qwen/qwen3.8-27b" });
+  });
+
+  it("modelo explícito, chave desligada ou revisor diferente não trocam", async () => {
+    const { semanticModelsFor } = await import("../../supabase/functions/_shared/agent/v3/SemanticAuthorityV3.ts");
+    vi.stubGlobal("Deno", envWith(prod));
+    expect(semanticModelsFor("simulator", "qwen/qwen3.6-27b").primary).toBe("qwen/qwen3.6-27b");
+    vi.stubGlobal("Deno", envWith({ ...prod, NINO_SEMANTIC_SYNTHETIC_SWAP: "false" }));
+    expect(semanticModelsFor("simulator", null).primary).toBe("qwen/qwen3.6-27b");
+    vi.stubGlobal("Deno", envWith({ ...prod, NINO_SEMANTIC_REVIEW_MODEL: "openai/gpt-oss-120b" }));
+    expect(semanticModelsFor("simulator", null).primary).toBe("qwen/qwen3.6-27b");
+  });
+
+  it("a leitura usa a ordem do canal", () => {
+    const src = readFileSync("supabase/functions/_shared/agent/v3/SemanticAuthorityV3.ts", "utf8");
+    expect(src).toContain("semanticModelsFor(input.channel, input.deep_model)");
   });
 });
