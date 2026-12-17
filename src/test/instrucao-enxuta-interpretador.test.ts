@@ -50,3 +50,16 @@ describe("instrução enxuta do interpretador", () => {
     }
   });
 });
+
+describe("instrução enxuta: falhas da bateria ampla de 17/12", () => {
+  it("comparação sempre leva comparison preenchido (P01/P02 caíram em task_0_comparison_required)", () => {
+    expect(lean).toMatch(/operation=compare EXIGE comparison preenchido/);
+    expect(lean).toContain('"baseline_kind":"period"');
+  });
+  it("'antes' e 'mês anterior' contam como o mês anterior na comparação", () => {
+    expect(lean).toMatch(/"mês anterior", "mesmo período", "antes"\) = operation=compare/);
+  });
+  it("economizar é onde o dinheiro pesou no último mês, não plano de metas (D01)", () => {
+    expect(lean).toMatch(/Não é spending_goal_plan nem next_best_action/);
+  });
+});
