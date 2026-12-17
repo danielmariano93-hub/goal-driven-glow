@@ -97,3 +97,17 @@ describe("oferta de próximo passo que diz a meta pelo nome, sem a palavra 'meta
     expect(offerGoalFromReply("Quer um próximo passo para o mercado e a reserva de emergência?", catalog)).toBeNull();
   });
 });
+
+describe("oferta de próximo passo sem 'meta' e sem nome (K03, rodada de 17/12)", () => {
+  const catalog = [{ name: "Alimentação", kind: "spending" }, { name: "Lazer", kind: "spending" }, { name: "Dízimo", kind: "saving" }] as never;
+
+  it("'Quer que eu transforme esse progresso em um próximo passo objetivo?' é oferta sem meta (o sim pergunta qual)", () => {
+    const reply = "As duas metas de gasto estão no ritmo.\n\nQuer que eu transforme esse progresso em um próximo passo objetivo?";
+    expect(offerGoalFromReply(reply, catalog)).toEqual({ goal: null });
+  });
+
+  it("afirmação sobre o próximo passo, sem oferta, continua sem virar oferta", () => {
+    expect(offerGoalFromReply("O próximo passo é guardar R$ 100 este mês.", catalog)).toBeNull();
+    expect(offerGoalFromReply("Qual é o próximo passo que você imagina?", catalog)).toBeNull();
+  });
+});

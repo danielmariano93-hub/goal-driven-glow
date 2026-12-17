@@ -535,7 +535,12 @@ export function offerGoalFromReply(reply: string, catalog: DialogueGoal[]): { go
     // ("Quer que eu crie um próximo passo para avançar na reserva de emergência?"): rodada de
     // 16/12 (M06, telegráfico) perdeu essa oferta e o "quero sim pra meta de mercado" virou registro.
     const offerByName = named.length === 1 && /\?\s*$/.test(sentence.trim()) && isNextStepWording(sentence);
-    if (!isGoalNextStepOffer(sentence) && !offerByName) continue;
+    // ...e às vezes oferece sem dizer "meta" nem o nome ("Quer que eu transforme esse progresso em um
+    // próximo passo objetivo?"): rodada de 17/12 (K03) perdeu essa oferta e o "pode fazer" escolheu
+    // o Dízimo sozinho. Vale como oferta sem meta: o "sim" pergunta qual meta.
+    const offerUnnamed = /\?\s*$/.test(sentence.trim()) && isNextStepWording(sentence)
+      && /\b(?:quer que eu|posso|se quiser|gostaria que eu)\b/.test(tokens(sentence).join(" "));
+    if (!isGoalNextStepOffer(sentence) && !offerByName && !offerUnnamed) continue;
     return { goal: named.length === 1 ? named[0].name : null };
   }
   return null;
