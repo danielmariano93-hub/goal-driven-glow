@@ -134,7 +134,7 @@ async function loadWhatsappDelivered(sb: SupabaseClient, userId: string, days: n
     .eq("user_id", userId)
     .eq("kind", "proactive")
     .gte("created_at", since)
-    .not("status", "in", "(failed,dead_letter)")
+    .not("status", "in", "(failed,dead)")
     .limit(200);
   const out = new Set<string>();
   for (const row of ((data as any[]) ?? [])) {
