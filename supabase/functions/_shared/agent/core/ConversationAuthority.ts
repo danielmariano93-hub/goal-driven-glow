@@ -286,6 +286,15 @@ export function unavailableDimensionReply(expression: string): string {
   return `Não guardo "${said}" nas suas transações, então não consigo quebrar por isso sem inventar. Posso mostrar por dia, dia da semana, semana, mês, categoria, estabelecimento, cartão ou conta. Qual você prefere?`;
 }
 
+/**
+ * Qual instrução fixa o interpretador usa para esta pessoa (`interpreter_prompt_lean_v1`).
+ * Sem a flag, ou sem pessoa identificada, vale a instrução completa.
+ */
+export async function interpreterPromptVariant(userId: string | null | undefined): Promise<"full" | "lean"> {
+  if (!userId) return "full";
+  return await isEnabled("interpreter_prompt_lean_v1", userId).catch(() => false) ? "lean" : "full";
+}
+
 export async function interpretConversationTurn(input: AuthorityInput): Promise<ConversationBrainOutcome> {
   // Resposta curta a uma pergunta de CONTA ("Itaú") preenche o slot pendente do rascunho,
   // sem nova interpretação: o modelo podia ler "Itaú" como uma escrita nova e as duas leituras divergiam.
@@ -322,6 +331,7 @@ export async function interpretConversationTurn(input: AuthorityInput): Promise<
     deep_model: input.model ?? null,
     provider_override: input.provider_override ?? null,
     channel: input.channel ?? null,
+    prompt_variant: await interpreterPromptVariant(input.user_id),
   });
 
   if (semantic.turn) {

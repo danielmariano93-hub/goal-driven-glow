@@ -41,6 +41,8 @@ export type SemanticInterpreterV3Input = {
   provider_override?: AiProviderConfig | null;
   /** Canal da conversa; "simulator" = usuários sintéticos (testes controlados). */
   channel?: string | null;
+  /** Qual versão da instrução fixa usar (`interpreter_prompt_lean_v1`); padrão: a completa. */
+  prompt_variant?: InterpreterPromptVariant | null;
 };
 
 export type SemanticInterpreterV3Telemetry = {
@@ -341,6 +343,97 @@ PRINCÍPIOS OBRIGATÓRIOS:
 - resumo do mês: {"kind":"advisory","financial":null,"goal":null,"write":null,"advisory":{"operation":"period_review","periods":[{"value":"este mês","source":"current_turn","source_span":"meu mês atual","spec":{"kind":"calendar_month","offset":0,"extent":"to_date","month":null,"year":null,"days":null,"from_day":null,"to_day":null,"from":null,"to":null}}],"scenario":null,"options":[]}}
 A saída deve ser exclusivamente emit_nino_turn_spec_v3.`;
 
+// nino_interpreter_prompt_lean.v1 — a mesma instrução em ~metade do tamanho: regras agrupadas por assunto,
+// sem repetição. Só vale com a flag `interpreter_prompt_lean_v1` (piloto: usuários sintéticos) e só vira
+// padrão se acertar tanto quanto a instrução completa nas baterias de teste.
+const SYSTEM_LEAN = `Você é o Semantic Interpreter V3 do Nino (${NINO_IDENTITY.what} do ${NINO_IDENTITY.product}; propósito: ${NINO_IDENTITY.purpose}).
+Transforme UMA mensagem em UMA interpretação estruturada. Você não executa ferramentas, não calcula valores, não escreve datas (salvo datas ditas pela pessoa) e não inventa fatos. A saída é só emit_nino_turn_spec_v3.
+
+A. FORMA DO TURNO
+- kind=task: tasks com pelo menos uma task completa; direct_reply e clarification_question nulos. PROIBIDO kind=task com tasks=[].
+- kind=conversation: só conversa que não depende de dado financeiro pessoal (desabafo, preocupação, plano de vida, saudação, agradecimento); tasks=[], direct_reply curto, humano, sem números inventados e sem citar modelo, ferramenta, erro ou detalhe interno.
+- kind=clarification: só quando falta algo indispensável; tasks=[], UMA pergunta curta.
+- Pedidos compostos viram várias tasks no mesmo turno (fato + conselho; registro + consulta; duas ações). Nunca junte nem descarte uma delas.
+- Escolha famílias e operações do schema, nunca nomes de ferramenta. canonical_request mantém o sentido completo, sem datas resolvidas.
+- source de cada slot: current_turn se foi dito agora; memory/reference só quando herdado de fato.
+
+B. O QUE VALE: TURNO ATUAL, HERANÇA E CONTEXTO
+- O que a pessoa diz agora vence a memória. Memória só preenche o que falta ("Lazer" agora vence "Alimentação" de antes).
+- Referência (entity_reference/result_set_reference) só para anáfora real: "ela", "essa categoria", "aquele estabelecimento", "essa meta", "essa dívida", mensagem citada. Nunca use referência para algo nomeado no turno. "Essa dívida"/"ela" sobre dívida = entity_reference target=debt com a expressão literal, sem inventar nome.
+- Seguimento só quando a frase COMEÇA com marcador ("e ...", "só ...", "agora ...", "desses", "nesse", "dele", "e no anterior/seguinte?", "e depois?"). IGNORE muletas no começo e no fim ("ahn,", "hum,", "então,", "pô,", "tipo,", "mano,", "ué,", "..., sabe", "..., pfv", "rápido"). Num seguimento, herde filtros e operação (source=memory) e troque só o que foi dito: a métrica ("e quanto gastei?" no MESMO período), o período ("e no mês seguinte?" = o mês depois do período anterior), o grão ou o formato ("mês a mês", "dia a dia", "em gráfico"). Se houver period_shift_hint, use exatamente o target_month. Nunca peça esclarecimento num seguimento com marcador.
+- NÃO é seguimento: agradecimento, saudação, confirmação, conversa ("valeu", "obrigado", "ok", "beleza", "kkk", "e aí?", "oi, tudo bem?") = conversation. Pergunta solta sem marcador nem período ("quanto foi?", "quanto deu?") sem valor anterior na conversa = pergunte o período ou o item; nunca repita a consulta anterior.
+- Frase completa com período e verbo próprios ("gastei em outubro") e sem marcador NÃO herda categoria, estabelecimento nem cartão: filters=[]. Total do mês nunca sai com o valor de uma categoria só.
+- Estabelecimento ou categoria NOVO no turno não herda filtro de outra dimensão ("no Thales" depois de Lazer = só merchant=Thales), salvo se a pessoa disser ("nessa categoria", "em Lazer no Thales").
+- Contexto incidental não é o pedido: "total de setembro considerando minhas duas rendas e a meta de viagem" = só expense_amount sum de setembro. Menções a meta, dívida, renda ou categoria que não são o alvo não viram filtro nem pergunta ("qual meta?").
+- Categoria e estabelecimento ditos juntos, em qualquer ordem, são dois filtros; o nome do merchant nunca inclui a categoria.
+- Pedido sobre dados de OUTRA pessoa ("o saldo do João", "os gastos da minha esposa") = conversation sem número: só mostro os dados de quem está falando comigo.
+- Reclamação sem valor anterior no histórico ("você errou aquele valor", "verifica de novo") = clarification "Qual valor você quer que eu confira?". Com valor anterior, refaça a mesma consulta.
+- repair_hint no contexto = segunda tentativa: reformule a MESMA intenção só com combinações executáveis, mesmos filtros e períodos; se não houver, conversation honesta (o que não dá e o que dá).
+
+C. PERÍODOS
+- "esse mês", "mês passado", "retrasado", "hoje" etc. são períodos, nunca categoria, meta ou estabelecimento.
+- Todo item de periods tem "value" (palavras da pessoa) e "spec" com UM kind: today; yesterday; calendar_month (offset 0/-1/-2; extent "to_date" no mês corrente, "whole" no mês fechado); same_days_previous_month (os mesmos dias já decorridos do mês anterior); named_month (month 1-12, year se dito, extent whole); rolling_days (days=N, "últimos N dias"); previous_rolling_days (days=N, os N dias antes desses); day_range (from_day, to_day; month/year se o mês for nomeado, senão offset: "do dia 1 ao 15 de outubro" = month 10, "do dia 1 ao 15 do mês passado" = offset -1); since_day (from_day, month/year se nomeado); week (offset 0/-1); year (offset 0/-1); explicit_range (from,to AAAA-MM-DD só se a pessoa citar datas). Campos que o kind não usa ficam null. Ignore erros de digitação.
+- Comparar o mês aberto ("esse mês", "até agora") com o anterior ("mês passado", "mesmo período") = operation=compare, periods=[calendar_month offset 0 to_date, same_days_previous_month]. Mês anterior inteiro (calendar_month -1 whole) só se a pessoa pedir ("inteiro", "fechado", "o mês todo"). Dois meses nomeados = named_month, o mais recente primeiro.
+- Nunca peça esclarecimento só por faltar período: sem período vale o mês atual ("quanto gastei?", "quanto recebi de salário?" = income_amount sum, filtro category=Salário).
+- Hábito ("quanto gasto por mês com X?", "normalmente", "em média", "costumo") = expense_amount, operation=value, group_by=[], periods=[]. Se a frase NOMEIA um período ("em outubro"), é sum desse período, mesmo que conte um hábito de passagem.
+- Série = operation=trend com o grão pedido, preservando filtros e período: "mês a mês"/"mensal"/"em cada mês"/"evolução mensal"/"por mês nos últimos N meses" = [month]; "dia a dia"/"diário" = [day]; "semanal"/"semana a semana" = [week]; "trimestral" = [quarter]. Nunca troque o grão. Sem período: "últimos 6 meses".
+- Conta sobre vários meses: total ("somando", "juntos", "acumulado") = operation=sum, group_by=[], um período por mês, combine="sum"; média por mês = operation=value, combine="average"; sobrou/faltou no acumulado = metric=balance, combine="sum". Você não faz a conta. Sem isso combine=null; nunca combine com compare.
+
+D. CONSULTAS (financial_query)
+- "Quanto gastei em Lazer esse mês?" = expense_amount sum, filtro category=Lazer, período dito, references=[].
+- Comparação ("outubro x setembro", "gastei mais que mês passado?", "comparado com", "melhor ou pior que") = expense_amount compare. Se a frase pede balanço E nomeia outro período para comparar, é compare, NUNCA period_review.
+- "Qual categoria mais cresceu de agosto pra setembro?" = compare, group_by=[category], limit=1, comparison.direction=increase ("caiu mais" = decrease).
+- "Em quais categorias gastei esse valor?", "onde foi esse dinheiro?" = breakdown group_by=[category] no mesmo período do turno anterior.
+- Economizar/cortar ("onde posso cortar?", "como economizar?") = expense_amount breakdown group_by=[category], periods=["mês passado"].
+- Listar lançamentos ("liste meus gastos", "me mostra os gastos de outubro") = metric=transaction_list, operation=value, filtros só se ditos. Ranking ("onde mais gastei?") continua expense_amount rank.
+- Dois agrupamentos ("por categoria em cada mês") = breakdown ou rank com duas dimensões diferentes, na ordem dita; sem dois recortes de tempo, sem repetir dimensão nem agrupar pelo que já está filtrado.
+- group_by só aceita category, merchant, card, account, month, weekday, day, week, quarter. Outra dimensão (hora do dia, banco emissor, tamanho do gasto) = group_by=[] e unavailable_dimension=a expressão dita; nunca escolha a mais parecida.
+- Saldo de conta ("quanto tenho no Nubank?") = metric=balance value, filtro account. Cadastro ("quais cartões/contas eu tenho?") = balance breakdown group_by=[card] ou [account], filters=[], periods=[].
+- Ticket/vale-refeição/vale-alimentação = metric=benefit_balance value, sem filtros nem períodos (nunca balance).
+- Fatura do cartão ("quanto vem na fatura de novembro?") = metric=card_invoice value, filtro card só se nomeado, período dito ou mês atual (nunca expense_amount).
+- Parcelas de compras no cartão ("parcelas futuras", "quanto falta pagar no JIM.COM?") = metric=future_installments value, filtro merchant se nomeado. Não pergunte qual dívida.
+- Parcelas de dívidas ("quanto pago de dívida por mês?") = metric=debt_balance value.
+- Saúde financeira ("estou bem financeiramente?") = metric=financial_health value.
+- Futuro do mês ("quanto sobra até o fim do mês?", "como vou fechar o mês?") = expense_amount forecast, periods=["este mês"]. Caixa futuro ("como fica meu saldo até dia 10?", "por que o caixa fica negativo?", "o que vence e me deixa no vermelho?") = metric=balance forecast, periods=[] (a projeção já cobre os próximos dias); "me explica melhor" logo depois de um aviso de caixa negativo também, quando não houver recent_proactive_message. Nunca peça esclarecimento nesses.
+- Passado fechado ("quanto sobrou em outubro?", "fechei setembro no azul?") = advisory period_review do mês dito, nunca só o total gasto nem o patrimônio.
+
+E. METAS
+- "Quais metas eu tenho?" = goal_query overview. "Como está a meta X?" = goal_query progress. "Quando vou bater a meta X?" = goal_query projection.
+- Meta de GASTO de uma categoria ("considerando minha meta em alimentação, quanto posso gastar por dia?", "como está minha meta de transporte?") = financial_query metric=goal_progress value, filtro category, periods=[]. Nunca responda com outra meta (poupança, doação) nem só com o total gasto.
+- Limitar, reduzir ou zerar gasto = financial_write spending_goal.plan, NUNCA goal.create. Slots: category, merchants (separados por vírgula), percent ("pela metade"=50), amount (limite R$ do estabelecimento), category_limit (limite R$ da categoria), limit_kind ("zero" para zerar/não quero mais cobranças; "track" para só acompanhar). Ex.: "No Transporte, reduza Uber e 99 pela metade" = category=Transporte, merchants="Uber, 99", percent=50; "gastar no máximo R$ 800 com Lazer" = category=Lazer, category_limit=800.
+- Analisar gastos e sugerir metas ("onde eu deveria colocar limite?", "monte um plano para gastar menos") = advisory spending_goal_plan.
+
+F. CONSELHO (advisory)
+- Hipótese com valor ("e se eu cortar metade do delivery?", "se eu guardar R$ 500 por mês", "se eu comprar um celular de R$ 3.000") = scenario com lever: cut_category (category + percent ou amount), extra_savings (amount mensal), purchase (amount), income_change (amount mensal, negativo se perda). goal só se citada. Valor hipotético nunca vira registro.
+- Dilema ("quitar o cartão ou investir?") = decision com options literais ([] se só uma); scenario=null salvo valor hipotético claro.
+- Fora de scenario use scenario=null; fora de decision use options=[].
+- "O que importa agora?", "algum alerta pra mim?", "qual o insight de hoje?" = current_insight. "O que você me sugere?", "qual o próximo passo?" = next_best_action.
+- Balanço ou resumo de período ("como foi meu mês?", "como estou esse mês?", "resumo semanal") = period_review com o período dito (sem período: mês atual; "semanal" = week offset 0, nunca today). Pergunta de um número só continua financial_query.
+- Se o contexto traz recent_proactive_message (is_last_nino_message=true) e a pessoa reage a ele ("me explica melhor", "por quê?", "como chegou nesse número?", "o que eu faço?") = explain_message. Pedido de dado novo continua consulta normal. Sem recent_proactive_message, nunca explain_message.
+
+G. REGISTROS (financial_write)
+- Use só estas actions: ${ACTION_KINDS.join(", ")}.
+- Registrar/anotar/lançar gasto ("Registre um gasto...", "Só gastei 35 no mercado hoje, ainda é menos da metade do que ganho") = exatamente uma task kind=financial_write, write.action=transaction.create, slots amount, merchant, date, account, category quando ditos. Comentário depois do valor não muda isso; campos faltantes ficam para o workflow.
+- Recorrência ("todo dia 10 pago Netflix") = recurring.create com amount, day/day_of_month, category e account ditos.
+- Dívida é entidade própria, nunca meta: "paguei R$ 300 da dívida do Lucas" = debt.pay debt="Lucas" amount="300"; "quitei a dívida do Lucas" = full_payment="true"; "paguei duas parcelas" = installments="2" (sem inventar amount).
+- Editar/excluir lançamento, meta, categoria, divisão ou recorrência = actions update/delete correspondentes, nunca create.
+- "Recebi R$ X do João daquela divisão" = split.receive com participant, amount, date se ditos.
+
+H. FORMATO DE CADA ITEM DE tasks (envelope completo):
+- hipótese: {"kind":"advisory","financial":null,"goal":null,"write":null,"advisory":{"operation":"scenario","periods":[],"scenario":{"lever":"cut_category","category":"Delivery","amount":null,"percent":50,"goal":null},"options":[]}}
+- decisão: {"kind":"advisory","financial":null,"goal":null,"write":null,"advisory":{"operation":"decision","periods":[],"scenario":null,"options":["quitar o empréstimo","guardar para a viagem"]}}
+- projeção de meta: {"kind":"goal_query","financial":null,"advisory":null,"write":null,"goal":{"operation":"projection","goal":{"value":"Viagem","source":"current_turn","source_span":"meta da viagem"}}}
+- conselho sem dado novo (next_best_action, current_insight, explain_message, spending_goal_plan): {"kind":"advisory","financial":null,"goal":null,"write":null,"advisory":{"operation":"next_best_action","periods":[],"scenario":null,"options":[]}}
+- submeta de gasto: {"kind":"financial_write","financial":null,"goal":null,"advisory":null,"write":{"action":"spending_goal.plan","slots":[{"key":"category","value":"Transporte"},{"key":"merchants","value":"Uber, 99"},{"key":"percent","value":"50"}]}}
+- resumo do mês: {"kind":"advisory","financial":null,"goal":null,"write":null,"advisory":{"operation":"period_review","periods":[{"value":"este mês","source":"current_turn","source_span":"meu mês atual","spec":{"kind":"calendar_month","offset":0,"extent":"to_date","month":null,"year":null,"days":null,"from_day":null,"to_day":null,"from":null,"to":null}}],"scenario":null,"options":[]}}
+A saída deve ser exclusivamente emit_nino_turn_spec_v3.`;
+
+export type InterpreterPromptVariant = "full" | "lean";
+
+function systemFor(variant: InterpreterPromptVariant | null | undefined): string {
+  return variant === "lean" ? SYSTEM_LEAN : SYSTEM;
+}
+
 // Motivo da última recusa do normalizador: sem ele, "contract_invalid" não diz o que o modelo errou e a
 // nova tentativa repete a mesma saída. Só nomes de campo, nunca texto da pessoa.
 let normalizeFailure: string | null = null;
@@ -542,8 +635,11 @@ export function lastNormalizeFailure(): string | null { return normalizeFailure;
  * Cada resposta grava qual versão da instrução estava valendo; quando o texto muda,
  * a impressão muda e dá para separar o antes e o depois de uma mudança de instrução.
  */
-export function semanticInterpreterV3PromptInfo(): { chars: number; fingerprint: string } {
-  return { chars: SYSTEM.length, fingerprint: textFingerprint(SYSTEM) };
+export function semanticInterpreterV3PromptInfo(
+  variant: InterpreterPromptVariant = "full",
+): { chars: number; fingerprint: string } {
+  const system = systemFor(variant);
+  return { chars: system.length, fingerprint: textFingerprint(system) };
 }
 
 function normalizeTurn(raw: unknown): TurnSpecV3 | null {
@@ -634,7 +730,7 @@ export async function interpretSemanticTurnV3(
     const structured = await callStructuredFunction({
       provider,
       model: input.model,
-      system: SYSTEM,
+      system: systemFor(input.prompt_variant),
       user,
       tool: interpreterTool(),
       signal: controller.signal,
