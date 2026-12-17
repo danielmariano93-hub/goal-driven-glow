@@ -27,7 +27,7 @@ import { classifyFlexibility } from "./costStructure.ts";
 import { medianOf, shiftDays } from "./engineEnvelope.ts";
 import type { MerchantAliasRow } from "./merchant.ts";
 
-export const RUMO_VERSION = "rumo.v1";
+export const RUMO_VERSION = "rumo.v2";
 
 /** Parâmetros do detector. Mudar qualquer um exige rodar a bateria sintética. */
 export const RUMO_PARAMS = {
@@ -45,8 +45,18 @@ export const RUMO_PARAMS = {
   minMonthlyDelta: 100,
   /** |z| mínimo do próprio gasto no corte escolhido. */
   minSpendZ: 0,
-  /** Procurar mudança também na soma do dia a dia (desligado: só contexto). */
-  detectTotal: false,
+  /** Procurar mudança também na soma do dia a dia (v2: ligado, pega o "gastei menos em tudo"). */
+  detectTotal: true,
+  /** A soma do dia a dia só chega a "possível mudança" (nunca confirmada). */
+  totalOnlyPossible: true,
+  /**
+   * Somar a evidência de frequência e ticket quando os dois apontam para o mesmo lado
+   * (Stouffer). Em categorias com muitas compras, os dois canais costumam mexer juntos e
+   * cada um sozinho fica abaixo do corte; juntos, a mudança aparece mais cedo.
+   * Desligado: nos sintéticos (30 sementes) não achou nenhuma mudança a mais e somou
+   * alarmes falsos. Fica a chave para testar de novo.
+   */
+  combineChannels: false,
   /** Permutações do teste de ruído. */
   permutations: 799,
   /** p máximo aceito. */
@@ -61,6 +71,19 @@ export const RUMO_PARAMS = {
   confirmWeeks: 1,
   /** Semanas até o motor conferir a própria previsão. */
   verifyAfterWeeks: 4,
+  /** Aviso cedo ("possível mudança"): p máximo, sem exigir confirmação. */
+  earlyPValue: 0.005,
+  /** Aviso cedo: semanas mínimas depois do corte. */
+  earlyMinAfter: 3,
+  /**
+   * Aviso cedo só vale no começo da mudança: depois disso ela confirma ou não. E toda
+   * semana depois do corte precisa estar do novo lado (uma compra grande sozinha não basta).
+   */
+  earlyMaxAfter: 5,
+  /** Cartão sem importar: semanas-base precisam ter ao menos isso de compras no cartão por semana. */
+  cardGapMinBaseline: 2,
+  /** Cartão sem importar: queda de compras no cartão (fração) que indica fatura ainda não importada. */
+  cardGapDrop: 0.4,
 } as const;
 
 /** Categorias que o Rumo não interpreta (saúde, fé): só leitura, sem inferência. */
@@ -81,6 +104,8 @@ export interface RumoWeekPoint {
   log_sum: number;
   /** Soma de ln(valor)² das compras (uso interno do detector de ticket). */
   log_sq: number;
+  /** Parte de `spend` paga no cartão de crédito (para notar fatura ainda não importada). */
+  card_spend?: number;
 }
 
 export type RumoIneligibleReason = "estrutural" | "sensivel" | "pouco_ativa" | "sem_categoria" | "contexto" | null;
@@ -103,6 +128,8 @@ export interface RumoSignals {
   series: RumoSeries[];
   /** Gasto sem categoria por semana (usado para descontar confiança). */
   uncategorized_by_week: number[];
+  /** Compras no cartão de crédito por semana, em todas as categorias (cobertura de dados). */
+  card_tx_by_week?: number[];
 }
 
 export interface RumoCause {
@@ -141,6 +168,13 @@ export interface RumoFact {
   /** A mesma mudança já aparecia na rodada da semana anterior. */
   confirmed: boolean;
   shown_eligible: boolean;
+  /**
+   * confirmada = pode ser mostrada como mudança; possivel = aviso cedo, com confiança menor,
+   * dito como "pode estar mudando"; candidata = guardada, não mostrada.
+   */
+  tier: "confirmada" | "possivel" | "candidata";
+  /** A queda pode ser só fatura de cartão ainda não importada (não é mostrada). */
+  data_gap: boolean;
   cause: RumoCause | null;
   verify_on: string;
 }
@@ -233,7 +267,7 @@ export function buildRumoSignals(input: RumoSignalsInput): RumoSignals {
   const attribution = buildRefundAttribution(input.txs);
 
   // Lançamentos de consumo até o fim da última semana fechada.
-  type Entry = { week: string; cat: string; amount: number; merchant: string };
+  type Entry = { week: string; cat: string; amount: number; merchant: string; card: boolean };
   const entries: Entry[] = [];
   let firstWeek: string | null = null;
   for (const t of input.txs) {
@@ -250,7 +284,9 @@ export function buildRumoSignals(input: RumoSignalsInput): RumoSignals {
       .trim()
       .toLowerCase()
       .slice(0, 40);
-    entries.push({ week, cat, amount, merchant });
+    const card = Boolean((t as { credit_card_id?: string | null }).credit_card_id) ||
+      String((t as { payment_method?: string | null }).payment_method ?? "") === "credit_card";
+    entries.push({ week, cat, amount, merchant, card });
   }
 
   const maxWeeks = input.maxWeeks ?? 78;
@@ -276,12 +312,13 @@ export function buildRumoSignals(input: RumoSignalsInput): RumoSignals {
   for (const [cat, list] of amountsByCat) thresholdByCat.set(cat, extraordinaryThreshold(list));
 
   const blank = (): RumoWeekPoint[] =>
-    weeks.map((w) => ({ week_start: w, spend: 0, tx_count: 0, merchants: 0, extraordinary: 0, log_sum: 0, log_sq: 0 }));
+    weeks.map((w) => ({ week_start: w, spend: 0, tx_count: 0, merchants: 0, extraordinary: 0, log_sum: 0, log_sq: 0, card_spend: 0 }));
   const perCat = new Map<string, RumoWeekPoint[]>();
   const merchantSets = new Map<string, Set<string>[]>();
   const totalPoints = blank();
   const totalMerchants: Set<string>[] = weeks.map(() => new Set());
   const uncategorized = weeks.map(() => 0);
+  const cardTx = weeks.map(() => 0);
 
   const flexOf = (cat: string): RumoIneligibleReason => {
     if (cat === UNCATEGORIZED) return "sem_categoria";
@@ -299,12 +336,14 @@ export function buildRumoSignals(input: RumoSignalsInput): RumoSignals {
       merchantSets.set(e.cat, weeks.map(() => new Set()));
     }
     const p = perCat.get(e.cat)![i];
+    if (e.card && e.amount > 0) cardTx[i] += 1;
     const isExtra = e.amount > (thresholdByCat.get(e.cat) ?? Number.POSITIVE_INFINITY);
     if (isExtra) {
       p.extraordinary = round2(p.extraordinary + e.amount);
       continue;
     }
     p.spend = round2(p.spend + e.amount);
+    if (e.card) p.card_spend = round2((p.card_spend ?? 0) + e.amount);
     const ln = e.amount > 0 ? Math.log(e.amount) : 0;
     if (e.amount > 0) {
       p.tx_count += 1;
@@ -317,6 +356,7 @@ export function buildRumoSignals(input: RumoSignalsInput): RumoSignals {
     } else if (flexOf(e.cat) === null) {
       const tp = totalPoints[i];
       tp.spend = round2(tp.spend + e.amount);
+      if (e.card) tp.card_spend = round2((tp.card_spend ?? 0) + e.amount);
       if (e.amount > 0) {
         tp.tx_count += 1;
         tp.log_sum += ln;
@@ -358,14 +398,21 @@ export function buildRumoSignals(input: RumoSignalsInput): RumoSignals {
     label: "Consumo do dia a dia",
     scope: "total",
     category_id: null,
-    // Contexto: a mudança é contada na categoria que mexeu, não na soma.
-    // Detectar também na soma dobrava os avisos e trazia mais alarme falso.
+    // v1 deixava a soma só como contexto. v2 detecta nela também: uma queda espalhada
+    // por várias categorias (nenhuma passa sozinha) só aparece aqui.
     eligible: RUMO_PARAMS.detectTotal && weeks.length > 0,
     ineligible_reason: RUMO_PARAMS.detectTotal ? null : "contexto",
     points: totalPoints,
   });
 
-  return { version: RUMO_VERSION, as_of: input.asOf.slice(0, 10), weeks, series, uncategorized_by_week: uncategorized };
+  return {
+    version: RUMO_VERSION,
+    as_of: input.asOf.slice(0, 10),
+    weeks,
+    series,
+    uncategorized_by_week: uncategorized,
+    card_tx_by_week: cardTx,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -420,6 +467,7 @@ function prefixOf(values: number[]): Float64Array {
 function splitStats(
   w: RumoWeekly,
   visit: (k: number, lo: number, stat: number, driver: RumoDriver, z: [number, number, number]) => void,
+  minAfter: number = RUMO_PARAMS.minAfter,
 ): void {
   const n = w.spend.length;
   const S = prefixOf(w.spend);
@@ -429,7 +477,7 @@ function splitStats(
   const L = prefixOf(w.logSum);
   const LQ = prefixOf(w.logSq);
   const firstK = Math.max(RUMO_PARAMS.minBefore, n - RUMO_PARAMS.maxLookback);
-  for (let k = firstK; k <= n - RUMO_PARAMS.minAfter; k++) {
+  for (let k = firstK; k <= n - minAfter; k++) {
     const lo = Math.max(0, k - RUMO_PARAMS.maxBaseline);
     const nb = k - lo;
     const na = n - k;
@@ -480,15 +528,22 @@ function splitStats(
       stat = Math.abs(zT);
       driver = "ticket";
     }
+    // Frequência e ticket são quase independentes (gasto = compras × valor): quando os
+    // dois andam para o mesmo lado, somar as evidências dá mais poder sem inventar sinal.
+    // O teste de permutação usa a mesma regra, então o p continua honesto.
+    if (RUMO_PARAMS.combineChannels && Math.sign(zF) === sign && Math.sign(zT) === sign && zF !== 0 && zT !== 0) {
+      const combined = (Math.abs(zF) + Math.abs(zT)) / Math.SQRT2;
+      if (combined > stat) stat = combined;
+    }
     visit(k, lo, stat, driver, [zS, zF, zT]);
   }
 }
 
-function maxStat(w: RumoWeekly): number {
+function maxStat(w: RumoWeekly, minAfter: number): number {
   let best = 0;
   splitStats(w, (_k, _lo, stat) => {
     if (stat > best) best = stat;
-  });
+  }, minAfter);
   return best;
 }
 
@@ -536,9 +591,14 @@ export function rumoWeeklyFromSpend(spend: number[]): RumoWeekly {
  * estatística observada com a de semanas embaralhadas (cada semana leva junto
  * as suas compras), refazendo a busca do corte em cada embaralhamento.
  */
-export function detectRumoShift(weekly: RumoWeekly, seed: number): RumoShift | null {
+export function detectRumoShift(
+  weekly: RumoWeekly,
+  seed: number,
+  opts: { minAfter?: number; stopAbove?: number } = {},
+): RumoShift | null {
+  const minAfter = opts.minAfter ?? RUMO_PARAMS.minAfter;
   const total = weekly.spend.length;
-  if (total < RUMO_PARAMS.minBefore + RUMO_PARAMS.minAfter) return null;
+  if (total < RUMO_PARAMS.minBefore + minAfter) return null;
   const offset = Math.max(0, total - (RUMO_PARAMS.maxBaseline + RUMO_PARAMS.maxLookback));
   const win = sliceWeekly(weekly, offset);
   const candidates: RumoSplit[] = [];
@@ -554,7 +614,7 @@ export function detectRumoShift(weekly: RumoWeekly, seed: number): RumoShift | n
       z_ticket: z[2],
     };
     if (passesEffectFilters(split)) candidates.push(split);
-  });
+  }, minAfter);
   if (candidates.length === 0) return null;
   const best = candidates.reduce((x, y) => (y.stat > x.stat ? y : x));
 
@@ -575,7 +635,11 @@ export function detectRumoShift(weekly: RumoWeekly, seed: number): RumoShift | n
       perm.logSum[i] = win.logSum[o];
       perm.logSq[i] = win.logSq[o];
     }
-    if (maxStat(perm) >= best.stat) atLeast += 1;
+    if (maxStat(perm, minAfter) >= best.stat) atLeast += 1;
+    // Parada antecipada: quando já é certo que p passa do limite que interessa a quem
+    // chamou, o resto das permutações não muda a decisão (o p devolvido é um piso, acima
+    // do limite). Corta o custo das séries sem mudança, que são a maioria.
+    if (opts.stopAbove !== undefined && (atLeast + 1) / (RUMO_PARAMS.permutations + 1) > opts.stopAbove) break;
   }
   const p = (atLeast + 1) / (RUMO_PARAMS.permutations + 1);
   return { split: { ...best, k: best.k + offset }, p_value: p };
@@ -647,11 +711,15 @@ function causeFor(
 }
 
 export function rumoWeeklyOf(series: RumoSeries): RumoWeekly {
+  // No total do dia a dia o "ticket" mistura categorias: se uma categoria cara some por
+  // uma semana (fatura ainda não importada), o valor médio cai sem ninguém ter mudado de
+  // hábito. Ali só valem o gasto e a quantidade de compras.
+  const mixed = series.scope === "total";
   return {
     spend: series.points.map((p) => p.spend),
     count: series.points.map((p) => p.tx_count),
-    logSum: series.points.map((p) => p.log_sum),
-    logSq: series.points.map((p) => p.log_sq),
+    logSum: series.points.map((p) => (mixed ? 0 : p.log_sum)),
+    logSq: series.points.map((p) => (mixed ? 0 : p.log_sq)),
   };
 }
 
@@ -666,6 +734,61 @@ export interface RumoDetectInput {
   skipCause?: boolean;
 }
 
+function windowMean(values: number[], from: number, to: number): number {
+  let sum = 0;
+  for (let i = from; i < to; i++) sum += values[i] ?? 0;
+  return to > from ? sum / (to - from) : 0;
+}
+
+/**
+ * Fatura de cartão ainda não importada: as compras no cartão (em todas as categorias)
+ * quase sumiram depois do corte, e sem o cartão a queda da série não passa nos filtros.
+ * Nesse caso a "queda" pode ser só dado faltando: o fato fica guardado e não é mostrado.
+ */
+function cardGapExplains(signals: RumoSignals, series: RumoSeries, lo: number, k: number, n: number): boolean {
+  const cardTx = signals.card_tx_by_week;
+  if (!cardTx) return false;
+  const before = windowMean(cardTx, lo, k);
+  const after = windowMean(cardTx, k, n);
+  if (before < RUMO_PARAMS.cardGapMinBaseline || after > (1 - RUMO_PARAMS.cardGapDrop) * before) return false;
+  const nonCard = series.points.map((p) => p.spend - (p.card_spend ?? 0));
+  const b = windowMean(nonCard, lo, k);
+  const a = windowMean(nonCard, k, n);
+  const delta = a - b;
+  const passes =
+    delta < 0 &&
+    Math.abs(delta) * (52 / 12) >= RUMO_PARAMS.minMonthlyDelta &&
+    (b <= 0 || Math.abs(delta) / b >= RUMO_PARAMS.minRelChange);
+  return !passes;
+}
+
+/**
+ * Semanas finais em que a fatura do cartão ainda não chegou: o cartão costumava ter
+ * compras toda semana e, de repente, as últimas semanas têm bem menos. Essas semanas
+ * ficam de fora das séries que dependem do cartão até a fatura ser importada, em vez de
+ * virarem "você gastou menos".
+ */
+export function rumoCardIncompleteTail(signals: RumoSignals): number {
+  const cardTx = signals.card_tx_by_week;
+  if (!cardTx || cardTx.length < 12) return 0;
+  const n = cardTx.length;
+  const base = windowMean(cardTx, Math.max(0, n - 32), n - 6);
+  if (base < RUMO_PARAMS.cardGapMinBaseline) return 0;
+  let tail = 0;
+  while (tail < 8 && n - 1 - tail >= 0 && cardTx[n - 1 - tail] < (1 - RUMO_PARAMS.cardGapDrop) * base) tail++;
+  return tail;
+}
+
+function cardShareOf(series: RumoSeries): number {
+  let card = 0;
+  let all = 0;
+  for (const p of series.points) {
+    card += p.card_spend ?? 0;
+    all += p.spend;
+  }
+  return all > 0 ? card / all : 0;
+}
+
 export function detectRumoFacts(input: RumoDetectInput): RumoFact[] {
   const names = input.categoryNames ?? {};
   const signals = input.signals ?? buildRumoSignals({ txs: input.txs, categoryNames: names, asOf: input.asOf });
@@ -673,21 +796,36 @@ export function detectRumoFacts(input: RumoDetectInput): RumoFact[] {
   if (weeks.length === 0) return [];
   const lastWeek = weeks[weeks.length - 1];
   const facts: RumoFact[] = [];
+  const cardTail = rumoCardIncompleteTail(signals);
 
   for (const series of signals.series) {
     if (!series.eligible) continue;
-    const weekly = rumoWeeklyOf(series);
-    const shift = detectRumoShift(weekly, rumoHash(`${series.key}|${lastWeek}`));
-    if (!shift || shift.p_value > RUMO_PARAMS.maxPValue) continue;
+    const full = rumoWeeklyOf(series);
+    const tail = cardTail > 0 && cardShareOf(series) >= 0.15 ? cardTail : 0;
+    const weekly = tail > 0 ? sliceWeekly(full, 0, -tail) : full;
+    const nEff = weekly.spend.length;
+    const seed = rumoHash(`${series.key}|${lastWeek}`);
+    const stopAbove = Math.max(RUMO_PARAMS.maxPValue, RUMO_PARAMS.confirmPValue, RUMO_PARAMS.earlyPValue);
+    let shift = detectRumoShift(weekly, seed, { stopAbove });
+    let early = false;
+    if (!shift || shift.p_value > RUMO_PARAMS.maxPValue) {
+      // Aviso cedo: com 3 semanas depois do corte e p mais folgado, sem confirmação.
+      // Vira "possível mudança" (dita com cautela); a confirmação vem nas semanas seguintes.
+      const e = detectRumoShift(weekly, seed, { minAfter: RUMO_PARAMS.earlyMinAfter, stopAbove: RUMO_PARAMS.earlyPValue });
+      if (!e || e.p_value > RUMO_PARAMS.earlyPValue) continue;
+      shift = e;
+      early = true;
+    }
     const { split } = shift;
     // Confirmação: a mesma mudança (direção e corte ±2 semanas) já aparecia nas
     // rodadas das semanas anteriores. Ruído raramente se repete semanas seguidas.
     const sameDir = (s: RumoSplit) => Math.sign(mean(s.after) - mean(s.before));
-    let confirmed = true;
+    let confirmed = !early;
     for (let back = 1; back <= RUMO_PARAMS.confirmWeeks && confirmed; back++) {
       const prev = detectRumoShift(
         sliceWeekly(weekly, 0, -back),
-        rumoHash(`${series.key}|${weeks[weeks.length - 1 - back] ?? ""}`),
+        rumoHash(`${series.key}|${weeks[nEff - 1 - back] ?? ""}`),
+        { stopAbove: RUMO_PARAMS.confirmPValue },
       );
       confirmed =
         !!prev &&
@@ -703,11 +841,15 @@ export function detectRumoFacts(input: RumoDetectInput): RumoFact[] {
     const lo = split.k - split.before.length;
     let unc = 0;
     let cat = 0;
-    for (let i = lo; i < weeks.length; i++) {
+    for (let i = lo; i < nEff; i++) {
       unc += Math.max(0, signals.uncategorized_by_week[i] ?? 0);
       cat += Math.max(0, signals.series[0].points[i]?.spend ?? 0);
     }
     const uncShare = unc + cat > 0 ? unc / (unc + cat) : 0;
+    // A soma do dia a dia nos usuários sintéticos ainda erra demais para virar mudança
+    // confirmada (somava ~4 pontos de alarme falso): por ora ela só vira "possível mudança".
+    const totalOnlyPossible = series.scope === "total" && RUMO_PARAMS.totalOnlyPossible;
+    const dataGap = delta < 0 && cardGapExplains(signals, series, lo, split.k, nEff);
     const confidence = Math.round(
       100 *
         (1 - shift.p_value) *
@@ -738,7 +880,20 @@ export function detectRumoFacts(input: RumoDetectInput): RumoFact[] {
       uncategorized_share: round2(uncShare),
       confidence,
       confirmed,
-      shown_eligible: confirmed && confidence >= RUMO_PARAMS.showConfidence,
+      shown_eligible: !dataGap && !totalOnlyPossible && confirmed && confidence >= RUMO_PARAMS.showConfidence,
+      tier: dataGap
+        ? "candidata"
+        : confirmed && confidence >= RUMO_PARAMS.showConfidence
+          ? totalOnlyPossible
+            ? "possivel"
+            : "confirmada"
+          : shift.p_value <= RUMO_PARAMS.earlyPValue &&
+              split.after.length >= RUMO_PARAMS.earlyMinAfter &&
+              split.after.length <= RUMO_PARAMS.earlyMaxAfter &&
+              split.after.every((v) => Math.sign(v - before) === Math.sign(delta))
+            ? "possivel"
+            : "candidata",
+      data_gap: dataGap,
       cause: input.skipCause ? null : causeFor(input.txs, series, splitWeek, lastWeek, names, input.aliases ?? [], split.driver),
       verify_on: shiftDays(lastWeek, 7 * RUMO_PARAMS.verifyAfterWeeks + 6),
     });
@@ -783,6 +938,11 @@ export interface RumoReplayDetection {
   monthly_delta: number;
   confidence: number;
   shown_eligible: boolean;
+  /** Melhor nível que a mudança atingiu ao longo da repetição. */
+  tier: RumoFact["tier"];
+  /** Semana em que virou "confirmada" (null = nunca). */
+  confirmed_week: string | null;
+  data_gap: boolean;
   verification: RumoVerification;
 }
 
@@ -791,6 +951,10 @@ export interface RumoReplaySummary {
   weeks_replayed: number;
   detections: number;
   shown: number;
+  /** Ficaram só como "possível mudança" (nunca confirmadas). */
+  early: number;
+  /** Quedas guardadas por suspeita de fatura de cartão não importada. */
+  data_gap: number;
   held: number;
   reverted: number;
   pending: number;
@@ -798,6 +962,8 @@ export interface RumoReplaySummary {
   shown_false_alarm_rate: number | null;
   median_lag_weeks: number | null;
 }
+
+const TIER_RANK: Record<RumoFact["tier"], number> = { candidata: 0, possivel: 1, confirmada: 2 };
 
 export function replayRumo(input: {
   txs: TransactionRow[];
@@ -814,13 +980,27 @@ export function replayRumo(input: {
     weeksReplayed += 1;
     const facts = detectRumoFacts({ txs: input.txs, asOf, categoryNames: names, skipCause: true });
     for (const f of facts) {
-      const dup = detections.some(
+      const dup = detections.find(
         (d) =>
           d.series_key === f.series_key &&
           d.direction === f.direction &&
           Math.abs(weeksBetween(d.split_week, f.split_week)) <= 8,
       );
-      if (dup) continue;
+      if (dup) {
+        // A mesma mudança vista de novo: só sobe de nível (possível → confirmada).
+        if (TIER_RANK[f.tier] > TIER_RANK[dup.tier]) {
+          dup.tier = f.tier;
+          dup.data_gap = f.data_gap;
+          dup.confidence = Math.max(dup.confidence, f.confidence);
+          if (f.shown_eligible && !dup.shown_eligible) {
+            dup.shown_eligible = true;
+            dup.confirmed_week = f.detected_week;
+            dup.monthly_delta = f.monthly_delta;
+            dup.verification = verifyRumoFact(f, finalSignals);
+          }
+        }
+        continue;
+      }
       detections.push({
         series_key: f.series_key,
         label: f.label,
@@ -831,6 +1011,9 @@ export function replayRumo(input: {
         monthly_delta: f.monthly_delta,
         confidence: f.confidence,
         shown_eligible: f.shown_eligible,
+        tier: f.tier,
+        confirmed_week: f.shown_eligible ? f.detected_week : null,
+        data_gap: f.data_gap,
         verification: verifyRumoFact(f, finalSignals),
       });
     }
@@ -846,6 +1029,8 @@ export function replayRumo(input: {
       weeks_replayed: weeksReplayed,
       detections: detections.length,
       shown: shown.length,
+      early: detections.filter((d) => d.tier === "possivel").length,
+      data_gap: detections.filter((d) => d.data_gap).length,
       held: detections.filter((d) => d.verification.status === "held").length,
       reverted: detections.filter((d) => d.verification.status === "reverted").length,
       pending: detections.filter((d) => d.verification.status === "pending").length,

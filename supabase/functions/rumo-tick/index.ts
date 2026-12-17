@@ -119,6 +119,8 @@ function factRow(userId: string, f: RumoFact) {
     confidence: f.confidence,
     confirmed: f.confirmed,
     shown_eligible: f.shown_eligible,
+    tier: f.tier,
+    data_gap: f.data_gap,
     cause: f.cause,
     verify_on: f.verify_on,
     engine_version: f.version,
