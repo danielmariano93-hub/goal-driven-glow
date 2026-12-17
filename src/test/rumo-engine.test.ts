@@ -1,4 +1,4 @@
-// Motor Rumo (`rumo.v1`): invariantes do detector e portão da bateria sintética.
+// Motor Rumo (`rumo.v2`): invariantes do detector e portão da bateria sintética.
 import { describe, expect, it } from "vitest";
 import type { TransactionRow } from "@/lib/engine/facts";
 import { shiftDays } from "@/lib/engine/engineEnvelope";
@@ -8,6 +8,7 @@ import {
   detectRumoFacts,
   detectRumoShift,
   replayRumo,
+  rumoCardIncompleteTail,
   rumoWeekStart,
   rumoWeeklyFromSpend,
   verifyRumoFact,
@@ -189,9 +190,54 @@ describe("rumo — detector", () => {
   });
 });
 
+describe("rumo v2 — ajustes", () => {
+  it("fatura ainda não importada: as últimas semanas sem cartão ficam de fora", () => {
+    const weeks = Array.from({ length: 30 }, (_, i) => shiftDays("2026-01-05", 7 * i));
+    const cardTx = weeks.map((_, i) => (i >= 27 ? 0 : 6));
+    const base = { version: "x", as_of: "2026-08-02", weeks, uncategorized_by_week: weeks.map(() => 0), series: [] };
+    expect(rumoCardIncompleteTail({ ...base, card_tx_by_week: cardTx })).toBe(3);
+    expect(rumoCardIncompleteTail({ ...base, card_tx_by_week: weeks.map(() => 6) })).toBe(0);
+    // Quem quase não usa cartão não perde semanas.
+    expect(rumoCardIncompleteTail({ ...base, card_tx_by_week: weeks.map((_, i) => (i >= 27 ? 0 : 1)) })).toBe(0);
+  });
+
+  it("a soma do dia a dia nunca vira mudança confirmada, só possível", () => {
+    const persona = RUMO_PERSONAS.find((p) => p.id === "entrega_2x")!;
+    for (const seed of [1, 2, 3]) {
+      const data = generateRumoPersona(persona, seed);
+      for (const w of [32, 36]) {
+        const asOf = shiftDays(RUMO_SYNTHETIC_START, 7 * w + 6);
+        const facts = detectRumoFacts({ txs: data.txs, asOf, categoryNames: RUMO_SYNTHETIC_CATEGORIES, skipCause: true });
+        for (const f of facts.filter((x) => x.series_key === RUMO_TOTAL_KEY)) {
+          expect(f.shown_eligible).toBe(false);
+          expect(f.tier).not.toBe("confirmada");
+        }
+      }
+    }
+  });
+
+  it("aviso cedo: só nas primeiras semanas e com todas elas do novo lado", () => {
+    const persona = RUMO_PERSONAS.find((p) => p.id === "corta_lazer")!;
+    let seen = 0;
+    for (const seed of [1, 2, 3]) {
+      const data = generateRumoPersona(persona, seed);
+      for (let w = 28; w <= 31; w++) {
+        const asOf = shiftDays(RUMO_SYNTHETIC_START, 7 * w + 6);
+        const facts = detectRumoFacts({ txs: data.txs, asOf, categoryNames: RUMO_SYNTHETIC_CATEGORIES, skipCause: true });
+        for (const f of facts.filter((x) => x.tier === "possivel" && x.series_key !== RUMO_TOTAL_KEY)) {
+          seen += 1;
+          expect(f.shown_eligible).toBe(false);
+          expect(f.weeks_persisted).toBeLessThanOrEqual(5);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+});
+
 describe("rumo — portão da bateria sintética", () => {
-  // 30 sementes × 3 perfis = 90 rodadas (com 10 sementes o placar oscila demais).
-  // Roda em pedaços para não travar o processo de teste por 90 s seguidos.
+  // 30 sementes × 6 perfis = 180 rodadas (com 10 sementes o placar oscila demais).
+  // Roda em pedaços para não travar o processo de teste por minutos seguidos.
   const runs: RumoSyntheticRun[] = [];
   const SEEDS = Array.from({ length: 30 }, (_, i) => i + 1);
   for (const persona of RUMO_PERSONAS) {
@@ -206,12 +252,14 @@ describe("rumo — portão da bateria sintética", () => {
       }, 60_000);
     }
   }
-  it(`acha ≥${RUMO_GATE.minDetection * 100}% das mudanças plantadas e erra ≤${RUMO_GATE.maxFalseAlarmShare * 100}%`, () => {
+  it(`acha ≥${RUMO_GATE.minDetection * 100}% das mudanças da v1 e erra ≤${RUMO_GATE.maxFalseAlarmShare * 100}% nas confirmadas`, () => {
     const summary = summarizeRumoSyntheticRuns(runs);
     console.log("[rumo] bateria sintética", JSON.stringify(summary));
-    expect(summary.runs).toBe(90);
-    expect(summary.detection_rate_12w).toBeGreaterThanOrEqual(RUMO_GATE.minDetection);
+    expect(summary.runs).toBe(180);
+    expect(summary.base_detection_rate_12w).toBeGreaterThanOrEqual(RUMO_GATE.minDetection);
     expect(summary.false_alarm_share).toBeLessThanOrEqual(RUMO_GATE.maxFalseAlarmShare);
     expect(summary.passed).toBe(true);
+    // Fatura atrasada não vira "você gastou menos".
+    expect(summary.by_persona.estavel_cartao.false_alarms).toBe(0);
   });
 });
