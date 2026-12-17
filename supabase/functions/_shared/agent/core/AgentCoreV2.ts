@@ -19,6 +19,7 @@ import { resolveSession } from "./SessionManager.ts";
 import { loadConversationMemory, saveConversationMemory, type ConversationMemory } from "./ConversationMemory.ts";
 import { loadWorkflow } from "./WriteWorkflowManager.ts";
 import {
+  interpreterPromptVariant,
   dialogueActsFromContract, interpretConversationTurn, isProviderCapacityFailure, isProviderStructuredFailure, TECHNICAL_FALLBACK_REPLY, withoutStaleScope,
 } from "./ConversationAuthority.ts";
 import {
@@ -971,7 +972,7 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
       ...(semanticProviderRecovery ? ["provider_recovery" as const] : []),
       ...(brain.contract ? [] : ["no_contract" as const]),
     ],
-    prompt: narrowContract ? null : semanticInterpreterV3PromptInfo(),
+    prompt: narrowContract ? null : semanticInterpreterV3PromptInfo(await interpreterPromptVariant(input.user_id)),
   });
 
   if (!brain.contract) {

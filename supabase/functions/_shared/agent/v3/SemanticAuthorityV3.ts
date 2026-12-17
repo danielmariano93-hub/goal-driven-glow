@@ -15,6 +15,7 @@
 import type { AiProviderConfig } from "../../ai-runtime.ts";
 import {
   interpretSemanticTurnV3,
+  type InterpreterPromptVariant,
   type SemanticInterpreterV3Outcome,
   type SemanticInterpreterV3Telemetry,
 } from "./SemanticInterpreterV3.ts";
@@ -37,6 +38,8 @@ export type SemanticAuthorityV3Input = {
   provider_override?: AiProviderConfig | null;
   /** Canal da conversa; "simulator" = usuários sintéticos. */
   channel?: string | null;
+  /** Versão da instrução fixa do interpretador (`interpreter_prompt_lean_v1`). */
+  prompt_variant?: InterpreterPromptVariant | null;
 };
 
 export type SemanticAuthorityV3Tier =
@@ -135,6 +138,7 @@ export async function interpretWithSingleSemanticAuthorityV3(
     model,
     provider_override: input.provider_override ?? null,
     channel: input.channel ?? null,
+    prompt_variant: input.prompt_variant ?? null,
   });
 
   const primaryPromise = interpret(primaryModel);

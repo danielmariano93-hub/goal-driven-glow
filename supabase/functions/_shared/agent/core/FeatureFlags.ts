@@ -64,7 +64,9 @@ export type FlagName =
   // nino_goal_reference.v1 — referência única de meta (oferta guarda a meta; próximo passo confere a meta citada).
   | "goal_reference_v1"
   | "conversation_state_v1"
-  | "conversation_state_shadow_v1";
+  | "conversation_state_shadow_v1"
+  // nino_interpreter_prompt_lean.v1 — instrução do interpretador enxuta (piloto: usuários sintéticos).
+  | "interpreter_prompt_lean_v1";
 
 const DEFAULTS: Record<FlagName, boolean> = {
   artifacts_v2_strict: false,
@@ -122,6 +124,7 @@ const DEFAULTS: Record<FlagName, boolean> = {
   goal_reference_v1: false,
   conversation_state_v1: false,
   conversation_state_shadow_v1: false,
+  interpreter_prompt_lean_v1: false,
 };
 
 const ROLLOUT_FLAGS = new Set<FlagName>([
@@ -158,6 +161,7 @@ const ROLLOUT_FLAGS = new Set<FlagName>([
   "goal_reference_v1",
   "conversation_state_v1",
   "conversation_state_shadow_v1",
+  "interpreter_prompt_lean_v1",
 ]);
 
 let cache: { at: number; map: Record<string, boolean> } | null = null;
