@@ -73,23 +73,6 @@ export function semanticReviewModel(): string {
 }
 
 /**
- * Modelos de leitura por canal. Experimento de 17/12/2026: nos usuários sintéticos
- * (canal "simulator") o Qwen 3.8 sem modo de pensamento passa a ser o principal e o
- * principal de produção vira o revisor, para medir se as respostas cortadas caem.
- * Clientes reais não mudam. NINO_SEMANTIC_SYNTHETIC_SWAP=false desliga o experimento.
- */
-export function semanticModelsFor(channel?: string | null, explicit?: string | null): { primary: string; review: string } {
-  const primary = semanticPrimaryModel(explicit);
-  const review = semanticReviewModel();
-  const swap = channel === "simulator"
-    && !explicit
-    && envValue("NINO_SEMANTIC_SYNTHETIC_SWAP") !== "false"
-    && /qwen\/qwen3\.8-27b/i.test(review)
-    && review !== primary;
-  return swap ? { primary: review, review: primary } : { primary, review };
-}
-
-/**
  * Review is selected from the STRUCTURED meaning, never from lexical rules.
  * Writes, compound turns, advisory reasoning and contextual references carry
  * more consequence/ambiguity and therefore get an independent second reading.
@@ -145,7 +128,8 @@ function unavailable(
 export async function interpretWithSingleSemanticAuthorityV3(
   input: SemanticAuthorityV3Input,
 ): Promise<SemanticAuthorityV3Outcome> {
-  const { primary: primaryModel, review: reviewModel } = semanticModelsFor(input.channel, input.deep_model);
+  const primaryModel = semanticPrimaryModel(input.deep_model);
+  const reviewModel = semanticReviewModel();
   const distinctReviewer = !!reviewModel && reviewModel !== primaryModel;
   const interpret = (model: string) => interpretSemanticTurnV3({
     text: input.text,
