@@ -199,3 +199,15 @@ export function resolvePeriodExpressions(
     source: periods.length > 1 ? "enumeration" : "single",
   };
 }
+
+/**
+ * Comparação de dois períodos que não se sobrepõem: o mais antigo é a base e o mais recente o alvo,
+ * seja qual for a ordem em que o interpretador os escreveu. Com os papéis trocados, a resposta dizia
+ * "diminuíram de dezembro para novembro" (a conta certa, com o sentido invertido). Períodos que se
+ * sobrepõem, ou mais de dois, ficam como vieram.
+ */
+export function chronologicalComparisonPair<T extends { from: string; to: string }>(periods: T[]): T[] {
+  if (periods.length !== 2) return periods;
+  const [first, second] = periods;
+  return first.from > second.to ? [second, first] : periods;
+}

@@ -38,6 +38,22 @@ describe("source-text temporal oracle independently verifies financial execution
     ]) expect(independentMonthComparison(question, day))
       .toEqual({ target: current, baseline: whole, mode: "previous_full_month" });
   });
+  it("recognizes the FULL previous month said as 'total' or typed with one wrong letter", () => {
+    for (const question of [
+      "compara o que gstei esse mês até agora com outubro inetiro",
+      "oi nino me diz quanto eu gastei até agora comparado ao total de outubro",
+      "compara esse mês até agora com o total do mês passado",
+      "compara esse mês com o mês passado compelto",
+      "compara esse mês até agora com outubro todo",
+    ]) expect(independentMonthComparison(question, day))
+      .toEqual({ target: current, baseline: whole, mode: "previous_full_month" });
+  });
+  it("keeps the same days when 'total' is about this month, not the previous one", () => {
+    expect(independentMonthComparison("qual o total gasto esse mês comparado com o mês passado", day))
+      .toEqual({ target: current, baseline: same, mode: "same_elapsed_days" });
+    expect(independentMonthComparison("meu gasto esse mês tá complexo comparado ao mês passado", day))
+      .toBeNull();
+  });
   it("resolves leap years, short months and year boundaries", () => {
     const feb = independentMonthComparison("compare esse mês ao mesmo período do mês anterior", "2026-03-30");
     expect(feb?.baseline).toEqual({ from: "2026-02-01", to: "2026-02-28" });

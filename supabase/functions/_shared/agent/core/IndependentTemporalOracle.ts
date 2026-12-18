@@ -62,6 +62,28 @@ const MONTHS = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho",
 const normalize = (text: string) => String(text ?? "").toLowerCase().normalize("NFD")
   .replace(/[\u0300-\u036f]/g, "").replace(/([aeiou])\1+/g, "$1").replace(/\s+/g, " ").trim();
 
+// Palavras de "mês inteiro" com um erro de digitação (troca, falta, sobra ou inversão de uma letra):
+// "novembro inetiro" é "novembro inteiro". Só palavras longas, para não confundir com outras.
+const FULL_WORDS = ["inteiro", "inteira", "completo", "completa", "fechado", "fechada"];
+function oneEditAway(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length] <= 1;
+}
+const fixFullTypos = (message: string) => message.split(" ").map((word) => {
+  if (word.length < 6 || FULL_WORDS.includes(word)) return word;
+  return FULL_WORDS.find((full) => oneEditAway(word, full)) ?? word;
+}).join(" ");
+
 const comp = /\b(compar(?:a|ando|ar|acao|ado|e|o)?|versus|vs|diferenc|relacao|mais ou menos|aument|dimin|subiu|caiu)\b/;
 const current = /\b(?:esse|este|neste|nesse) mes\b|\b(?:ate|até) (?:agora|hoje|o momento)\b/;
 const prior = /\bmes (?:passado|anterior)\b/;
@@ -77,7 +99,7 @@ export function independentMonthComparison(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(referenceDay)) return null;
   const d = new Date(`${referenceDay}T12:00:00Z`);
   if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== referenceDay) return null;
-  const message = normalize(text);
+  const message = fixFullTypos(normalize(text));
   if (!comp.test(message) || !current.test(message)) return null;
   if (/\b(?:dia|dias)\s+\d{1,2}\b|\b(?:de|do)\s+\d{1,2}\s+(?:a|ate)\s+\d{1,2}\b/.test(message)) return null;
 
@@ -91,7 +113,10 @@ export function independentMonthComparison(
   const previousReference = prior.test(message) || namesMentioned.includes(previousName);
   if (!previousReference) return null;
 
-  const explicitFull = new RegExp(`\\b(?:mes (?:passado|anterior)|${previousName}) (?:inteiro|inteira|completo|completa|todo|toda|fechado|fechada)\\b`).test(message);
+  const baselineName = `(?:mes (?:passado|anterior)|${previousName})`;
+  // "novembro inteiro", "o mês passado completo" e também "o total de novembro", "todo o mês passado".
+  const explicitFull = new RegExp(`\\b${baselineName} (?:inteiro|inteira|completo|completa|todo|toda|fechado|fechada|total)\\b`).test(message)
+    || new RegExp(`\\b(?:total|todo|toda|inteiro|inteira)(?: o| a)? (?:de |do |da |em |no |na )?(?:o |a )?${baselineName}\\b`).test(message);
   // A 'whole month' adjective not attached to the baseline is ambiguous.
   if (full.test(message) && !explicitFull) return null;
   // On the last day the current month is complete; the implicit comparison
