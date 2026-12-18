@@ -62,7 +62,7 @@ import { PROTECTED_ENGINE_FAILURE_REPLY } from "./ProtectedAnalyticalRouting.ts"
 import { executeDeterministicCapability } from "./DeterministicAnswers.ts";
 import { resolveV2DeterministicReadCapability } from "./V2DeterministicHumanGate.ts";
 import { resolveBrainAdvisory } from "./BrainAdvisoryBridge.ts";
-import { resolvePeriodExpressions } from "../../analytics/multiPeriodResolver.ts";
+import { chronologicalComparisonPair, resolvePeriodExpressions } from "../../analytics/multiPeriodResolver.ts";
 import { mergeContiguous, splitWholeMonths } from "./PeriodCalculator.ts";
 import { alignTurnPeriods, sameWindowComparison } from "./SameWindowGuard.ts";
 import { groundComparisonTurn, scopeForSingleComparison } from "./IndependentTemporalOracle.ts";
@@ -1604,6 +1604,10 @@ async function executeContract(
   const hasExplicitComparisonRoles = comparisonIntent
     && !!comparisonExpressions
     && multiPeriod.periods.length >= 2;
+  // Base = período mais antigo, alvo = mais recente, seja qual for a ordem que o interpretador escreveu.
+  const comparisonPeriods = hasExplicitComparisonRoles
+    ? chronologicalComparisonPair(multiPeriod.periods)
+    : multiPeriod.periods;
   // One temporal grounding authority for unambiguous current/previous month reads.
   // Resolve the original request BEFORE compiling the IR, rather than only
   // vetoing a self-consistent but wrong model interpretation after execution.
@@ -1616,7 +1620,7 @@ async function executeContract(
   const requestedMonthComparison = scopeForSingleComparison(contract, input.text);
   const explicitBasePeriod = requestedMonthComparison
     ? { ...requestedMonthComparison.target, label: "mês atual até hoje" }
-    : hasExplicitComparisonRoles ? multiPeriod.periods[1] : multiPeriod.periods[0];
+    : hasExplicitComparisonRoles ? comparisonPeriods[1] : comparisonPeriods[0];
   const lastRelatedPeriod = memory?.last_analysis?.period ?? memory?.last_tool_context?.period ?? null;
   const periodPolicy = resolveImplicitPeriod({
     explicit: explicitBasePeriod,
@@ -1628,7 +1632,7 @@ async function executeContract(
   const rawComparisonPeriod = requestedMonthComparison
     ? { ...requestedMonthComparison.baseline, label: requestedMonthComparison.mode === "previous_full_month"
       ? "mês anterior inteiro" : "mesmos dias do mês anterior" }
-    : hasExplicitComparisonRoles ? multiPeriod.periods[0] : comparablePrevious(basePeriod);
+    : hasExplicitComparisonRoles ? comparisonPeriods[0] : comparablePrevious(basePeriod);
   // "Mesmo período do mês anterior" / "nesse período": o recorte de comparação tem os mesmos dias do período atual,
   // não o mês anterior inteiro (01/11–18/11 contra 01/10–31/10 dava uma queda inventada de 86,7%).
   const sameWindow = comparisonIntent && !requestedMonthComparison
@@ -1639,8 +1643,8 @@ async function executeContract(
   const resolvedPeriodList = requestedMonthComparison
     ? [rawComparisonPeriod, basePeriod]
     : sameWindow && hasExplicitComparisonRoles
-      ? [{ ...multiPeriod.periods[0], from: sameWindow.from, to: sameWindow.to, label: "mesmos dias do mês anterior" }, ...multiPeriod.periods.slice(1)]
-      : multiPeriod.periods;
+      ? [{ ...comparisonPeriods[0], from: sameWindow.from, to: sameWindow.to, label: "mesmos dias do mês anterior" }, ...comparisonPeriods.slice(1)]
+      : comparisonPeriods;
   // Conta sobre períodos (soma/média), decidida pelo interpretador. "Média por mês de agosto a outubro" dito como
   // UM período vira os meses inteiros desse período: a média é a conta sobre os totais de cada mês.
   const periodCombine = comparisonIntent ? null
