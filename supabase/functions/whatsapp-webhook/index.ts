@@ -33,6 +33,8 @@ import { makeAddresseeReader } from "../_shared/split/inboundAddressee.ts";
 import { detectFastLog, loadFastLogToken, DEFAULT_FAST_LOG_TOKEN } from "../_shared/agent/core/FastLog.ts";
 import { decideSplitReply } from "../_shared/split/replyTarget.ts";
 import { coalesceWindowFromEnv, resolveInboundTurn } from "../_shared/messaging/inboundCoalescing.ts";
+import { acquireConversationTurn } from "../_shared/messaging/conversationTurnLock.ts";
+import { isEnabled } from "../_shared/agent/core/FeatureFlags.ts";
 import { getWahaAccess, sendEphemeralText, sendTypingPresence } from "../_shared/messaging/waha.ts";
 import { planAcknowledgement } from "../_shared/agent/core/Acknowledgement.ts";
 import { shouldAcknowledge } from "../_shared/agent/core/Conversational.ts";
@@ -844,6 +846,12 @@ Deno.serve(async (req) => {
       if (noticeTimer) clearTimeout(noticeTimer);
       sendTypingPresence(evt.from_phone, "stop", evt.chat_id).catch(() => {});
     };
+    // Um turno por conversa: mensagens da mesma pessoa que chegam juntas (fila
+    // entregue depois de uma queda, automação de gastos) rodam uma de cada vez,
+    // senão o rascunho de um lançamento derruba o do outro. Fail-open.
+    const turnLock = conversationId && await isEnabled("conversation_turn_lock_v1").catch(() => true)
+      ? await acquireConversationTurn(sb, conversationId, inbound_message_id)
+      : null;
     try {
       // "topo" / "detalhes" em resposta à previsão do fim de semana: resposta
       // determinística, só quando existe uma oferta aberta (senão segue para o agente).
@@ -984,6 +992,7 @@ Deno.serve(async (req) => {
         .update({ processed_at: new Date().toISOString(), ignored_reason: "orchestrator_error" })
         .eq("id", inbound_message_id).then(() => {}, () => {});
     } finally {
+      await turnLock?.release();
       stopHints();
       triggerDispatcher();
       // Wake-on-message: áudio que ficou pendente por bloqueio de IA é

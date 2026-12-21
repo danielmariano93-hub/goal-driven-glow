@@ -8,6 +8,7 @@ import { writeJobHeartbeat } from "../_shared/heartbeats.ts";
 import { getWahaAccess, loadWahaConfig } from "../_shared/messaging/waha.ts";
 import { safeEqual } from "../_shared/security/secrets.ts";
 import { opsNoticeRows } from "../_shared/messaging/opsAppNotice.ts";
+import { wahaCheckHours } from "../_shared/messaging/opsWahaCheck.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -137,15 +138,16 @@ Deno.serve(async (req) => {
       if (fhErr) console.warn("ops-feature-health", String(fhErr.message).slice(0, 160));
       else featureAlerts = (fh as Active[]) ?? [];
     } catch (e) { console.warn("ops-feature-health", String((e as Error)?.message ?? e).slice(0, 160)); }
-    // A checagem de rede do WhatsApp roda no intervalo configurado (padrão 12 h). Com aviso do WhatsApp aberto, roda a cada ciclo
-    // para perceber a volta rápido. As checagens de banco acima são baratas e seguem a cada ciclo.
+    // A checagem de rede do WhatsApp roda no intervalo configurado em horas; 0 (o padrão desde 21/12) = a cada ciclo de 5 min,
+    // porque a queda de 16/12 só apareceu 5 h depois com o intervalo de 12 h. Com aviso do WhatsApp aberto, roda sempre a cada
+    // ciclo para perceber a volta rápido. As checagens de banco acima são baratas e seguem a cada ciclo.
     let wahaAlerts: Active[] = [];
     try {
       const { data: st } = await sb.rpc("ops_waha_check_state");
       const state = (st ?? {}) as { hours?: number; last_check_at?: string | null; open?: boolean };
-      const hours = Math.max(1, Math.min(168, Number(state.hours ?? 12)));
+      const hours = wahaCheckHours(state.hours);
       const last = state.last_check_at ? Date.parse(state.last_check_at) : 0;
-      const due = Boolean(state.open) || !last || Date.now() - last >= hours * 3_600_000;
+      const due = hours === 0 || Boolean(state.open) || !last || Date.now() - last >= hours * 3_600_000;
       if (due) {
         wahaAlerts = await checkWaha(sb);
         await sb.rpc("ops_waha_check_mark");
