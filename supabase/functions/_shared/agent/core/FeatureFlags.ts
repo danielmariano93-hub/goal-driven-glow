@@ -66,7 +66,9 @@ export type FlagName =
   | "conversation_state_v1"
   | "conversation_state_shadow_v1"
   // nino_interpreter_prompt_lean.v1 — instrução do interpretador enxuta (piloto: usuários sintéticos).
-  | "interpreter_prompt_lean_v1";
+  | "interpreter_prompt_lean_v1"
+  // conversation_turn_lock.v1 — um turno por conversa no WhatsApp (mensagens da mesma pessoa em fila).
+  | "conversation_turn_lock_v1";
 
 const DEFAULTS: Record<FlagName, boolean> = {
   artifacts_v2_strict: false,
@@ -125,6 +127,8 @@ const DEFAULTS: Record<FlagName, boolean> = {
   conversation_state_v1: false,
   conversation_state_shadow_v1: false,
   interpreter_prompt_lean_v1: false,
+  // Ligado por padrão: desligar = agent_runtime_flags(conversation_turn_lock_v1, enabled=false).
+  conversation_turn_lock_v1: true,
 };
 
 const ROLLOUT_FLAGS = new Set<FlagName>([

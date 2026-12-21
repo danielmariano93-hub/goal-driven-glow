@@ -89,8 +89,8 @@ export function OpsAlertsPanel() {
         </label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={s.notify_whatsapp} onChange={(e) => set({ notify_whatsapp: e.target.checked })} /> Também avisar no meu WhatsApp (não vale para falhas do próprio WhatsApp)</label>
         <label className="block text-xs">Conferir se o servidor do WhatsApp está no ar a cada
-          <select className="mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 text-sm" value={s.waha_check_hours ?? 12} onChange={(e) => set({ waha_check_hours: Number(e.target.value) })}>
-            {[1, 3, 6, 12, 24, 48, 168].map((h) => <option key={h} value={h}>{h === 168 ? "1 vez por semana" : h === 24 ? "1 vez por dia" : h === 48 ? "A cada 2 dias" : `A cada ${h} hora${h === 1 ? "" : "s"}`}</option>)}
+          <select className="mt-1 h-10 w-full rounded-xl border border-border bg-background px-3 text-sm" value={s.waha_check_hours ?? 0} onChange={(e) => set({ waha_check_hours: Number(e.target.value) })}>
+            {[0, 1, 3, 6, 12, 24, 48, 168].map((h) => <option key={h} value={h}>{h === 0 ? "A cada 5 minutos" : h === 168 ? "1 vez por semana" : h === 24 ? "1 vez por dia" : h === 48 ? "A cada 2 dias" : `A cada ${h} hora${h === 1 ? "" : "s"}`}</option>)}
           </select>
           <span className="mt-1 block text-muted-foreground">Se o WhatsApp cair, o Nino passa a conferir a cada 5 minutos até voltar.</span>
         </label>
