@@ -2,7 +2,7 @@
 // Ticket Alimentação pelo `!ja` (automação do celular): o gasto vai SÓ para a carteira do Ticket
 // (contexto separado do livro-razão): não cria lançamento, não mexe em conta nem em caixa livre.
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { computeBenefitState, type BenefitEntry, type BenefitKind } from "../finance-core/benefitWallet.ts";
+import { computeBenefitState, creditAssignments, type BenefitEntry, type BenefitKind } from "../finance-core/benefitWallet.ts";
 import { extractSpans } from "./extract.ts";
 import { todaySaoPaulo } from "./parser.ts";
 
@@ -94,13 +94,15 @@ export async function recordBenefitFastLog(sb: SupabaseClient, input: { user_id:
     if (ins.error) return info("Não consegui registrar o gasto no Ticket agora. Tente de novo em instantes.");
   }
 
-  const rows = await sb.from("benefit_entries").select("id,kind,amount,occurred_on,merchant").eq("wallet_id", w.id)
+  const rows = await sb.from("benefit_entries").select("id,kind,amount,occurred_on,merchant,reference_on").eq("wallet_id", w.id)
     .order("occurred_on", { ascending: true }).limit(5000);
   const entries: BenefitEntry[] = ((rows.data ?? []) as any[]).map((r) => ({
     id: String(r.id), kind: r.kind as BenefitKind, amount: Number(r.amount),
     occurred_on: String(r.occurred_on).slice(0, 10), merchant: r.merchant ?? null,
+    reference_on: r.reference_on ? String(r.reference_on).slice(0, 10) : null,
   }));
-  const state = computeBenefitState({ monthly_credit: Number(w.monthly_credit), credit_day: Number(w.credit_day), carries_over: w.carries_over === true }, entries, today);
+  const wcfg = { monthly_credit: Number(w.monthly_credit), credit_day: Number(w.credit_day), carries_over: w.carries_over === true };
+  const state = computeBenefitState(wcfg, entries, today);
 
   const lines: string[] = [];
   if (entryKind === "spend") {
@@ -108,16 +110,25 @@ export async function recordBenefitFastLog(sb: SupabaseClient, input: { user_id:
     lines.push(`${head} *${brl(amount)}*${merchant ? ` em ${merchant}` : ""} (${dm(day)}).`);
   } else if (entryKind === "credit") {
     lines.push(`${duplicated ? "Esse crédito do Ticket já estava registrado:" : "Registrei o crédito do Ticket:"} *${brl(amount)}* (${dm(day)}).`);
+    // Recarga antes do dia previsto: dizer que ela é do próximo ciclo (e não infla o saldo deste).
+    const mine = creditAssignments(wcfg, entries).filter((a) => a.received_on === day && Math.abs(a.amount - amount) < 0.005).at(-1);
+    if (mine?.role === "early") {
+      lines.push(`Ele caiu antes do dia ${wcfg.credit_day}, então considerei como a recarga do ciclo que começa em ${dm(mine.reference_on)}: fica guardado e não entra no saldo deste ciclo. Se for um crédito extra, ajuste em Ticket Alimentação no app.`);
+    }
   } else {
     lines.push(`${duplicated ? "Esse saldo do Ticket já estava registrado:" : "Atualizei o saldo do seu Ticket:"} *${brl(amount)}* (${dm(day)}).`);
   }
   if (state.balance !== null) {
-    if (entryKind !== "reading") lines.push(`Saldo do Ticket: *${brl(state.balance)}*${state.estimated ? " (estimado)" : ""}.`);
+    if (entryKind !== "reading") {
+      lines.push(state.next_cycle_funded
+        ? `Saldo deste ciclo: *${brl(state.balance)}*${state.estimated ? " (estimado)" : ""}. Recarga de ${dm(state.next_cycle_funded.reference_on)} guardada: *${brl(state.next_cycle_funded.amount)}*.`
+        : `Saldo do Ticket: *${brl(state.balance)}*${state.estimated ? " (estimado)" : ""}.`);
+    }
     const p = state.projection;
     if (p && p.status !== "unknown") {
       lines.push(p.depletion_date
-        ? `No seu ritmo, ele acaba em *${dm(p.depletion_date)}*, antes do próximo crédito.`
-        : "No seu ritmo, ele cobre até o próximo crédito.");
+        ? (state.next_cycle_funded ? `No seu ritmo, o saldo deste ciclo acaba em *${dm(p.depletion_date)}*.` : `No seu ritmo, ele acaba em *${dm(p.depletion_date)}*, antes do próximo crédito.`)
+        : (state.next_cycle_funded ? "No seu ritmo, o saldo deste ciclo cobre até o fim do ciclo." : "No seu ritmo, ele cobre até o próximo crédito."));
     }
   }
   return { reply: lines.join("\n"), reply_kind: "receipt", recorded: !duplicated };

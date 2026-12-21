@@ -74,7 +74,7 @@ export function useBenefitEntries(walletId?: string) {
     enabled: !!walletId,
     queryFn: async (): Promise<BenefitEntryRow[]> => {
       const { data, error } = await db.from("benefit_entries")
-        .select("id,kind,amount,occurred_on,merchant,note,created_at,source")
+        .select("id,kind,amount,occurred_on,merchant,note,created_at,source,reference_on")
         .eq("wallet_id", walletId)
         .order("occurred_on", { ascending: true })
         .order("created_at", { ascending: true })
@@ -84,6 +84,7 @@ export function useBenefitEntries(walletId?: string) {
         id: String(r.id), kind: r.kind as BenefitKind, amount: Number(r.amount), occurred_on: String(r.occurred_on),
         merchant: (r.merchant as string | null) ?? null, note: (r.note as string | null) ?? null, created_at: String(r.created_at),
         source: (r.source as string | null) ?? null,
+        reference_on: r.reference_on ? String(r.reference_on).slice(0, 10) : null,
       }));
     },
   });
@@ -111,7 +112,7 @@ export function useCreateBenefitWallet() {
   });
 }
 
-export type NewEntry = { wallet_id: string; kind: BenefitKind; amount: number; occurred_on: string; merchant?: string | null };
+export type NewEntry = { wallet_id: string; kind: BenefitKind; amount: number; occurred_on: string; merchant?: string | null; reference_on?: string | null };
 
 export function useAddBenefitEntry() {
   const { user } = useAuth();
@@ -122,6 +123,7 @@ export function useAddBenefitEntry() {
       const { error } = await db.from("benefit_entries").insert({
         wallet_id: input.wallet_id, user_id: user.id, kind: input.kind, amount: input.amount,
         occurred_on: input.occurred_on, merchant: input.merchant?.trim() || null,
+        ...(input.kind === "credit" && input.reference_on ? { reference_on: input.reference_on } : {}),
       });
       if (error) throw error;
     },
@@ -140,7 +142,8 @@ export function useDeleteBenefitEntry(walletId?: string) {
   });
 }
 
-export type EditEntryInput = { original: BenefitEntryRow; amount: number; occurred_on: string; merchant: string | null };
+/** `reference_on`: só crédito; `undefined` mantém a competência que já estava, `null` volta para a dedução automática. */
+export type EditEntryInput = { original: BenefitEntryRow; amount: number; occurred_on: string; merchant: string | null; reference_on?: string | null };
 
 /**
  * Corrige um lançamento já feito (valor, dia e lugar; o tipo não muda). A tabela só aceita inserir e excluir, então a
@@ -151,11 +154,13 @@ export function useEditBenefitEntry(walletId?: string) {
   const { user } = useAuth();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ original, amount, occurred_on, merchant }: EditEntryInput) => {
+    mutationFn: async ({ original, amount, occurred_on, merchant, reference_on }: EditEntryInput) => {
       if (!user || !walletId) throw new Error("Sessão expirada");
+      const ref = original.kind === "credit" ? (reference_on === undefined ? original.reference_on ?? null : reference_on) : null;
       const { error } = await db.from("benefit_entries").insert({
         wallet_id: walletId, user_id: user.id, kind: original.kind, amount, occurred_on,
         merchant: merchant?.trim() || null, note: original.note ?? null, source: original.source ?? "manual",
+        ...(ref ? { reference_on: ref } : {}),
       });
       if (error) throw error;
       const removed = await db.from("benefit_entries").delete().eq("id", original.id);

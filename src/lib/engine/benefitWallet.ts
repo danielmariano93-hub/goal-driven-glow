@@ -4,9 +4,14 @@
 // Modelo: crédito fixo (`monthly_credit`) em data certa (`credit_day`), com sobra que acumula (`carries_over`) ou não.
 // O saldo é ancorado na última LEITURA de saldo informada; depois dela entram os gastos lançados e os créditos
 // (os explícitos e os previstos pela data do crédito, que não precisam ser lançados à mão).
+//
+// Competência do crédito (`benefit_wallet.v2`): cada crédito pertence ao ciclo que ele paga, não ao dia em que caiu.
+// Recarga que cai antes do dia previsto (ex.: empresa antecipa a de 27/12 para 18/12 por causa das festas) é dinheiro
+// do PRÓXIMO ciclo: fica guardada à parte e só entra no saldo do ciclo no dia previsto. Assim o ciclo atual não parece
+// "rico" e o dia previsto não conta a recarga duas vezes. O mesmo vale para quem informa a competência à mão.
 // Datas civis `YYYY-MM-DD` (sem fuso).
 
-export const BENEFIT_ENGINE_VERSION = "benefit_wallet.v1";
+export const BENEFIT_ENGINE_VERSION = "benefit_wallet.v2";
 
 export type BenefitKind = "credit" | "spend" | "balance_reading" | "adjustment";
 
@@ -23,6 +28,8 @@ export interface BenefitEntry {
   amount: number;
   occurred_on: string;
   merchant?: string | null;
+  /** Só crédito: dia previsto da recarga que ele paga, informado pela pessoa. Vazio = o motor deduz. */
+  reference_on?: string | null;
 }
 
 const DAY_MS = 86_400_000;
@@ -82,52 +89,205 @@ export function cycleBounds(creditDay: number, today: string): CycleBounds {
   };
 }
 
+/** Folga em torno do dia previsto em que a recarga ainda conta como "no dia" (fim de semana, feriado). */
+export const CREDIT_MATCH_DAYS = 3;
+/** Até quantos dias antes do dia previsto uma recarga cheia é tratada como antecipação do próximo ciclo. */
+export const CREDIT_EARLY_MAX_DAYS = 20;
+/** Fração mínima da recarga mensal para um crédito fora de data ser lido como a recarga antecipada (não um extra). */
+export const CREDIT_EARLY_MIN_SHARE = 0.5;
+
+/** on_time = no dia previsto (± folga); early = antes, paga o próximo ciclo; late = depois, paga um ciclo que já começou;
+ *  extra = não é recarga de ciclo (bônus, estorno): conta no dia em que entrou. */
+export type CreditRole = "on_time" | "early" | "late" | "extra";
+
+export interface CreditAssignment {
+  entry_id: string;
+  received_on: string;
+  amount: number;
+  /** Dia previsto da recarga que este crédito paga (para `extra`, o próprio dia em que entrou). */
+  reference_on: string;
+  role: CreditRole;
+  /** A competência veio da pessoa (`reference_on`), não da dedução do motor. */
+  manual: boolean;
+}
+
+/** Dia previsto de recarga mais próximo de `iso` (o do mês, o do anterior ou o do seguinte). */
+function nearestCreditDate(creditDay: number, iso: string): string {
+  const y = Number(iso.slice(0, 4));
+  const m = Number(iso.slice(5, 7)) - 1;
+  const cands = [-1, 0, 1].map((k) => {
+    const mm = m + k;
+    const yy = y + Math.floor(mm / 12);
+    return creditDateInMonth(yy, ((mm % 12) + 12) % 12, creditDay);
+  });
+  return cands.reduce((best, c) => (Math.abs(daysBetween(iso, c)) < Math.abs(daysBetween(iso, best)) ? c : best), cands[0]);
+}
+
+/** Primeiro dia previsto de recarga depois de `iso` (exclusive). */
+function nextCreditDateAfter(creditDay: number, iso: string): string {
+  return creditDatesBetween(creditDay, iso, benefitAddDays(iso, 62))[0];
+}
+
+/**
+ * A que ciclo pertence cada crédito lançado. Ordem de decisão:
+ * 1. competência informada pela pessoa (`reference_on`);
+ * 2. caiu no dia previsto (± `CREDIT_MATCH_DAYS`): paga aquele ciclo;
+ * 3. recarga cheia (≥ metade do valor mensal) até `CREDIT_EARLY_MAX_DAYS` antes do próximo dia previsto, que ainda não
+ *    tem recarga: antecipação do próximo ciclo;
+ * 4. o resto é crédito extra, contado no dia em que entrou.
+ * Se depois cair também a recarga no dia previsto, ela fica com o ciclo e a "antecipação" vira extra (a regra se
+ * corrige sozinha, sem gravar nada).
+ */
+export function creditAssignments(w: Pick<BenefitWalletConfig, "credit_day" | "monthly_credit">, entries: BenefitEntry[]): CreditAssignment[] {
+  const credits = entries.filter((e) => e.kind === "credit").sort((a, b) => (a.occurred_on === b.occurred_on ? 0 : a.occurred_on < b.occurred_on ? -1 : 1));
+  const out = new Map<string, CreditAssignment>();
+  const covered = new Set<string>();
+  const roleFor = (received: string, ref: string): CreditRole => {
+    const d = daysBetween(received, ref);
+    return Math.abs(d) <= CREDIT_MATCH_DAYS ? "on_time" : d > 0 ? "early" : "late";
+  };
+  // 1. Informado pela pessoa.
+  for (const e of credits) {
+    const ref = e.reference_on ? String(e.reference_on).slice(0, 10) : null;
+    if (!ref) continue;
+    const nominal = nearestCreditDate(w.credit_day, ref);
+    if (Math.abs(daysBetween(ref, nominal)) <= CREDIT_MATCH_DAYS) {
+      out.set(e.id, { entry_id: e.id, received_on: e.occurred_on, amount: e.amount, reference_on: nominal, role: roleFor(e.occurred_on, nominal), manual: true });
+      covered.add(nominal);
+    } else {
+      out.set(e.id, { entry_id: e.id, received_on: e.occurred_on, amount: e.amount, reference_on: e.occurred_on, role: "extra", manual: true });
+    }
+  }
+  // 2. No dia previsto.
+  for (const e of credits) {
+    if (out.has(e.id)) continue;
+    const nominal = nearestCreditDate(w.credit_day, e.occurred_on);
+    if (Math.abs(daysBetween(e.occurred_on, nominal)) <= CREDIT_MATCH_DAYS) {
+      out.set(e.id, { entry_id: e.id, received_on: e.occurred_on, amount: e.amount, reference_on: nominal, role: "on_time", manual: false });
+      covered.add(nominal);
+    }
+  }
+  // 3 e 4. Antecipação ou extra.
+  for (const e of credits) {
+    if (out.has(e.id)) continue;
+    const next = nextCreditDateAfter(w.credit_day, e.occurred_on);
+    const early = !covered.has(next)
+      && daysBetween(e.occurred_on, next) <= CREDIT_EARLY_MAX_DAYS
+      && e.amount >= w.monthly_credit * CREDIT_EARLY_MIN_SHARE;
+    if (early) {
+      out.set(e.id, { entry_id: e.id, received_on: e.occurred_on, amount: e.amount, reference_on: next, role: "early", manual: false });
+      covered.add(next);
+    } else {
+      out.set(e.id, { entry_id: e.id, received_on: e.occurred_on, amount: e.amount, reference_on: e.occurred_on, role: "extra", manual: false });
+    }
+  }
+  return credits.map((e) => out.get(e.id)!);
+}
+
+/** Dias previstos de recarga que já têm crédito lançado (no dia, antecipado ou atrasado). */
+function coveredCreditDates(assignments: CreditAssignment[]): Set<string> {
+  return new Set(assignments.filter((a) => a.role !== "extra").map((a) => a.reference_on));
+}
+
+/** Recarga antecipada que já entrou e ainda não começou a valer (o ciclo dela começa depois de `date`). */
+export interface ReservedCredit {
+  reference_on: string;
+  amount: number;
+  received_on: string[];
+}
+
 export interface BalanceResult {
-  /** null enquanto não há leitura de saldo. */
+  /** Saldo do CICLO ATUAL (sem as recargas antecipadas do próximo). null enquanto não há leitura de saldo. */
   balance: number | null;
+  /** O que o cartão mostra: saldo do ciclo + recargas antecipadas guardadas. */
+  card_balance: number | null;
+  /** Recargas que já entraram, mas são de ciclos que ainda não começaram. */
+  reserved: ReservedCredit[];
+  /** Quanto do dinheiro guardado para o próximo ciclo já foi usado neste (0 quando nada). */
+  borrowed_from_next: number;
   anchor: { date: string; amount: number } | null;
   reading_age_days: number | null;
   /** O saldo calculado ficou negativo (faltam lançamentos); o valor mostrado é limitado a zero. */
   inconsistent: boolean;
 }
 
-type Ev = { date: string; order: number; kind: "credit" | "delta"; amount: number };
+type Ev =
+  | { date: string; order: number; kind: "credit"; amount: number; reference_on: string; role: CreditRole }
+  | { date: string; order: number; kind: "release"; reference_on: string }
+  | { date: string; order: number; kind: "delta"; amount: number };
 
-/** Crédito previsto que o usuário não precisou lançar: uma data de crédito sem crédito explícito num raio de 2 dias. */
-function impliedCredits(w: BenefitWalletConfig, entries: BenefitEntry[], after: string, upTo: string): string[] {
-  const explicit = entries.filter((e) => e.kind === "credit").map((e) => e.occurred_on);
-  return creditDatesBetween(w.credit_day, after, upTo).filter((c) => !explicit.some((d) => Math.abs(daysBetween(c, d)) <= 2));
+/** Crédito previsto que o usuário não precisou lançar: uma data de crédito sem crédito lançado que a pague. */
+function impliedCredits(w: BenefitWalletConfig, assignments: CreditAssignment[], after: string, upTo: string): string[] {
+  const covered = coveredCreditDates(assignments);
+  return creditDatesBetween(w.credit_day, after, upTo).filter((c) => !covered.has(c));
 }
 
-/** Eventos de saldo depois da leitura (exclusive) até `upTo` (inclusive), em ordem cronológica. */
-function eventsAfter(w: BenefitWalletConfig, entries: BenefitEntry[], after: string, upTo: string): Ev[] {
+/** Eventos de saldo depois de `after` (exclusive) até `upTo` (inclusive), em ordem cronológica. No mesmo dia, entradas
+ *  de dinheiro e início de ciclo vêm antes dos gastos. */
+function eventsAfter(w: BenefitWalletConfig, entries: BenefitEntry[], assignments: CreditAssignment[], after: string, upTo: string): Ev[] {
   const events: Ev[] = [];
   for (const e of entries) {
     if (e.occurred_on <= after || e.occurred_on > upTo) continue;
-    if (e.kind === "spend") events.push({ date: e.occurred_on, order: 1, kind: "delta", amount: -e.amount });
-    else if (e.kind === "adjustment") events.push({ date: e.occurred_on, order: 1, kind: "delta", amount: e.amount });
-    else if (e.kind === "credit") events.push({ date: e.occurred_on, order: 0, kind: "credit", amount: e.amount });
+    if (e.kind === "spend") events.push({ date: e.occurred_on, order: 2, kind: "delta", amount: -e.amount });
+    else if (e.kind === "adjustment") events.push({ date: e.occurred_on, order: 2, kind: "delta", amount: e.amount });
   }
-  for (const c of impliedCredits(w, entries, after, upTo)) events.push({ date: c, order: 0, kind: "credit", amount: w.monthly_credit });
+  for (const a of assignments) {
+    if (a.received_on > after && a.received_on <= upTo) events.push({ date: a.received_on, order: 0, kind: "credit", amount: a.amount, reference_on: a.reference_on, role: a.role });
+    // Antecipada: o dinheiro entra guardado e passa para o ciclo no dia previsto.
+    if (a.role === "early" && a.reference_on > after && a.reference_on <= upTo) events.push({ date: a.reference_on, order: 1, kind: "release", reference_on: a.reference_on });
+  }
+  for (const c of impliedCredits(w, assignments, after, upTo)) events.push({ date: c, order: 0, kind: "credit", amount: w.monthly_credit, reference_on: c, role: "on_time" });
   return events.sort((a, b) => (a.date === b.date ? a.order - b.order : a.date < b.date ? -1 : 1));
 }
 
-/** Saldo em `today`. A leitura vale para o fim do dia: lançamentos do mesmo dia da leitura já estão dentro dela. */
+/** Saldo em `today`. A leitura vale para o fim do dia: lançamentos do mesmo dia da leitura já estão dentro dela.
+ *  A leitura é o saldo do CARTÃO: dele sai o que já entrou antecipado para ciclos que ainda não começaram. */
 export function computeBalance(w: BenefitWalletConfig, entries: BenefitEntry[], today: string): BalanceResult {
   const readings = entries.filter((e) => e.kind === "balance_reading" && e.occurred_on <= today);
-  if (!readings.length) return { balance: null, anchor: null, reading_age_days: null, inconsistent: false };
+  if (!readings.length) return { balance: null, card_balance: null, reserved: [], borrowed_from_next: 0, anchor: null, reading_age_days: null, inconsistent: false };
   let anchor = readings[0];
   for (const r of readings) if (r.occurred_on >= anchor.occurred_on) anchor = r;
-  let bal = anchor.amount;
-  for (const ev of eventsAfter(w, entries, anchor.occurred_on, today)) {
-    if (ev.kind === "credit") bal = w.carries_over ? bal + ev.amount : ev.amount;
-    else bal += ev.amount;
+  const assignments = creditAssignments(w, entries);
+  const reserved = new Map<string, { amount: number; received_on: string[] }>();
+  const reserve = (a: { reference_on: string; amount: number; received_on: string }) => {
+    const r = reserved.get(a.reference_on) ?? { amount: 0, received_on: [] };
+    r.amount += a.amount;
+    r.received_on.push(a.received_on);
+    reserved.set(a.reference_on, r);
+  };
+  // Na leitura, o que já tinha entrado antecipado para um ciclo ainda não iniciado está no cartão, mas não é do ciclo.
+  for (const a of assignments) if (a.role === "early" && a.received_on <= anchor.occurred_on && a.reference_on > anchor.occurred_on) reserve(a);
+  const reservedTotal = () => [...reserved.values()].reduce((s, r) => s + r.amount, 0);
+  let cur = anchor.amount - reservedTotal();
+  const resetDone = new Set<string>();
+  const cycleCredit = (amount: number, reference: string, fromReserve: boolean) => {
+    // Sem acúmulo, a recarga do ciclo substitui a sobra; duas partes da mesma recarga no mesmo ciclo somam. Se a recarga
+    // estava guardada e parte dela já foi usada no ciclo anterior, o que foi usado sai dela.
+    if (w.carries_over || resetDone.has(reference)) cur += amount;
+    else cur = fromReserve ? amount + Math.min(0, cur) : amount;
+    resetDone.add(reference);
+  };
+  for (const ev of eventsAfter(w, entries, assignments, anchor.occurred_on, today)) {
+    if (ev.kind === "delta") cur += ev.amount;
+    else if (ev.kind === "credit") {
+      if (ev.role === "early" && ev.reference_on > ev.date) reserve({ reference_on: ev.reference_on, amount: ev.amount, received_on: ev.date });
+      else if (ev.role === "extra") cur += ev.amount;
+      else cycleCredit(ev.amount, ev.reference_on, false);
+    } else {
+      const r = reserved.get(ev.reference_on);
+      if (r) { reserved.delete(ev.reference_on); cycleCredit(r.amount, ev.reference_on, true); }
+    }
   }
+  const held = reservedTotal();
+  const total = cur + held;
   return {
-    balance: round2(Math.max(0, bal)),
+    balance: round2(Math.max(0, cur)),
+    card_balance: round2(Math.max(0, total)),
+    reserved: [...reserved.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([reference_on, r]) => ({ reference_on, amount: round2(r.amount), received_on: r.received_on })),
+    borrowed_from_next: cur < -0.004 && held > 0 ? round2(Math.min(-cur, held)) : 0,
     anchor: { date: anchor.occurred_on, amount: anchor.amount },
     reading_age_days: daysBetween(anchor.occurred_on, today),
-    inconsistent: bal < -0.004,
+    inconsistent: total < -0.004,
   };
 }
 
@@ -158,7 +318,9 @@ export function computeRate(w: BenefitWalletConfig, entries: BenefitEntry[], tod
     const r0 = readings[readings.length - 2];
     const days = daysBetween(r0.occurred_on, r1.occurred_on);
     if (days >= 3) {
-      const credits = eventsAfter(w, entries, r0.occurred_on, r1.occurred_on).filter((e) => e.kind === "credit");
+      // Leituras são do cartão: conta todo dinheiro que entrou entre elas, no dia em que entrou (antecipado ou não).
+      const credits = eventsAfter(w, entries, creditAssignments(w, entries), r0.occurred_on, r1.occurred_on)
+        .filter((e): e is Extract<Ev, { kind: "credit" }> => e.kind === "credit");
       let spent: number;
       if (!credits.length) spent = r0.amount - r1.amount;
       else if (w.carries_over) spent = r0.amount + credits.reduce((s, c) => s + c.amount, 0) - r1.amount;
@@ -230,6 +392,21 @@ export interface BenefitState {
   spent_in_cycle: number;
   /** Quanto sobrou do ciclo anterior; null se não dá para saber. */
   carry_in: number | null;
+  /** O que o cartão mostra agora (saldo do ciclo + recarga antecipada guardada). Igual a `balance` sem antecipação. */
+  card_balance: number | null;
+  /** Recarga do próximo ciclo que já entrou antes do dia previsto: fica fora do saldo do ciclo atual. */
+  next_cycle_funded: NextCycleFunded | null;
+  /** Quanto da recarga guardada para o próximo ciclo já foi gasto neste (o saldo do ciclo passou de zero). */
+  borrowed_from_next: number;
+}
+
+export interface NextCycleFunded {
+  amount: number;
+  /** Dia previsto da recarga (= início do ciclo que ela paga). */
+  reference_on: string;
+  received_on: string[];
+  /** Último dia do ciclo que essa recarga paga (véspera da recarga seguinte). */
+  cycle_end: string;
 }
 
 export function computeBenefitState(w: BenefitWalletConfig, entries: BenefitEntry[], today: string): BenefitState {
@@ -245,6 +422,7 @@ export function computeBenefitState(w: BenefitWalletConfig, entries: BenefitEntr
     carryIn = 0;
   }
   const balance = bal.balance;
+  const funded = bal.reserved[0] ?? null;
   const spentToday = round2(entries.filter((e) => e.kind === "spend" && e.occurred_on === today).reduce((sum, e) => sum + e.amount, 0));
   // Ideal e projeção partem do saldo do início do dia: gastar hoje não muda o "ideal" de hoje, só mostra quanto ainda cabe.
   const dayStart = balance === null ? null : round2(balance + spentToday);
@@ -269,6 +447,11 @@ export function computeBenefitState(w: BenefitWalletConfig, entries: BenefitEntr
     projection: dayStart === null ? null : project(dayStart, cycle.days_left, rate.per_day, today),
     spent_in_cycle: spentInCycle,
     carry_in: carryIn,
+    card_balance: bal.card_balance,
+    next_cycle_funded: funded
+      ? { amount: funded.amount, reference_on: funded.reference_on, received_on: funded.received_on, cycle_end: benefitAddDays(cycleBounds(w.credit_day, funded.reference_on).next, -1) }
+      : null,
+    borrowed_from_next: bal.borrowed_from_next,
   };
 }
 
@@ -430,19 +613,26 @@ export const isBenefitFoodCategory = (name: unknown) => FOOD_CATEGORY_KEYS.has(b
  *  previsto) marca o início; sem ela, vale o dia previsto. Vai do ciclo do primeiro lançamento até o ciclo de `today`.
  *  `incomplete`: sem recarga lançada e com dados começando depois do início do ciclo (`data_from`). */
 export interface TicketCycle { start: string; end: string; label_month: string; open: boolean; incomplete: boolean; data_from: string | null; has_credit: boolean }
-export function ticketCycles(w: Pick<BenefitWalletConfig, "credit_day">, entries: BenefitEntry[], today: string): TicketCycle[] {
+export function ticketCycles(w: Pick<BenefitWalletConfig, "credit_day"> & Partial<Pick<BenefitWalletConfig, "monthly_credit">>, entries: BenefitEntry[], today: string): TicketCycle[] {
   const known = entries.filter((e) => e.occurred_on <= today);
   if (!known.length) return [];
-  const credits = known.filter((e) => e.kind === "credit").map((e) => e.occurred_on).sort();
+  // Competência de cada crédito: a recarga no dia (± folga) marca o início do ciclo; a antecipada não muda o início do
+  // ciclo (ele continua no dia previsto) e conta como recarga do ciclo que ela paga.
+  const assignments = creditAssignments({ credit_day: w.credit_day, monthly_credit: w.monthly_credit ?? 0 }, known);
+  const onTime = assignments.filter((a) => a.role === "on_time");
   const firstEntry = known.reduce((m, e) => (e.occurred_on < m ? e.occurred_on : m), known[0].occurred_on);
   const origin = cycleBounds(w.credit_day, firstEntry).start;
   const nominal = [origin, ...creditDatesBetween(w.credit_day, origin, benefitAddDays(today, 40))];
-  const starts = [...new Set(nominal.map((d) => credits.find((c) => Math.abs(daysBetween(c, d)) <= 3) ?? d))].sort()
+  const startOf = (d: string) => onTime.filter((a) => a.reference_on === d).map((a) => a.received_on).sort()[0] ?? d;
+  const starts = [...new Set(nominal.map(startOf))].sort()
     .filter((d, i, a) => i === 0 || daysBetween(a[i - 1], d) > 5);
   const out: TicketCycle[] = [];
   for (let i = 0; i < starts.length - 1 && starts[i] <= today; i++) {
     const start = starts[i]; const end = benefitAddDays(starts[i + 1], -1);
-    const hasCredit = credits.some((c) => c >= start && c <= end);
+    const hasCredit = assignments.some((a) => {
+      const d = a.role === "extra" ? a.received_on : a.reference_on;
+      return d >= start && d <= end && a.received_on <= today;
+    });
     const incomplete = !hasCredit && firstEntry > start;
     out.push({ start, end, label_month: end.slice(0, 7), open: end >= today, incomplete, data_from: incomplete ? firstEntry : null, has_credit: hasCredit });
   }
@@ -456,7 +646,7 @@ export function ticketCycles(w: Pick<BenefitWalletConfig, "credit_day">, entries
  *  do seu início e que não tem recarga lançada sai marcado como `incomplete` (com `data_from`). O ciclo atual só entra
  *  se já tiver gasto. Rótulo = mês em que o ciclo termina. */
 export interface FoodSourceCycle { start: string; end: string; label_month: string; ticket: number; own: number; total: number; ticket_pct: number; own_pct: number; partial: boolean; incomplete: boolean; data_from: string | null }
-export function foodSourceByCycle(w: Pick<BenefitWalletConfig, "credit_day">, entries: BenefitEntry[], own: Array<{ occurred_at: string; amount: number }>, today: string): FoodSourceCycle[] {
+export function foodSourceByCycle(w: Pick<BenefitWalletConfig, "credit_day"> & Partial<Pick<BenefitWalletConfig, "monthly_credit">>, entries: BenefitEntry[], own: Array<{ occurred_at: string; amount: number }>, today: string): FoodSourceCycle[] {
   const spends = entries.filter((e) => e.kind === "spend" && e.occurred_on <= today);
   if (!spends.length) return [];
   const out: FoodSourceCycle[] = [];

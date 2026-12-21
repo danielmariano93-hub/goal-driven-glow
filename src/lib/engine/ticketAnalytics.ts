@@ -176,7 +176,7 @@ export function dailyKpis(state: BenefitState): DailyKpis {
 // ---------------------------------------------------------------- Extrato
 
 export type StatementKind = "purchase" | "credit" | "reading" | "adjustment";
-export interface StatementRow { id: string; date: string; source: FoodSource; kind: StatementKind; merchant: string | null; amount: number; note?: string | null; editable: boolean }
+export interface StatementRow { id: string; date: string; source: FoodSource; kind: StatementKind; merchant: string | null; amount: number; note?: string | null; /** Crédito fora do dia previsto: de qual ciclo ele é. */ cycle_note?: string | null; editable: boolean }
 export interface StatementFilters { from?: string | null; to?: string | null; source?: SourceFilter; kinds?: StatementKind[]; merchantKey?: string | null; weekday?: number | null; search?: string }
 
 const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();

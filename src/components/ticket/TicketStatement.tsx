@@ -103,7 +103,7 @@ export function TicketStatement({ rows, filters, onChange, cycleRange, onEdit, o
                 <div key={`${r.source}-${r.id}`} className="flex items-center justify-between gap-2 border-b border-border py-2 text-sm last:border-0">
                   <div className="min-w-0">
                     <div className="truncate font-medium">{r.merchant || KIND_LABEL[r.kind]}</div>
-                    <div className="text-xs text-muted-foreground">{KIND_LABEL[r.kind]} · {r.source === "ticket" ? "Ticket" : "Conta ou cartão"}{r.note && /^\d{2}:\d{2}$/.test(r.note) ? ` · ${r.note}` : ""}</div>
+                    <div className="text-xs text-muted-foreground">{KIND_LABEL[r.kind]} · {r.source === "ticket" ? "Ticket" : "Conta ou cartão"}{r.note && /^\d{2}:\d{2}$/.test(r.note) ? ` · ${r.note}` : ""}{r.cycle_note ? ` · ${r.cycle_note}` : ""}</div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <strong className={`font-semibold tabular-nums ${r.kind === "credit" ? "text-success" : ""}`}>

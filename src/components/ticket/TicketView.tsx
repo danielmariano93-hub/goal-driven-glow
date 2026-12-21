@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBRL } from "@/lib/engine/facts";
 import {
-  balanceSeries, computeBalance, computeBenefitState, foodSourceByCycle, merchantBreakdown, suggestions, ticketCycles, weekdayPattern, whatIf,
+  balanceSeries, benefitAddDays, computeBalance, computeBenefitState, creditAssignments, foodSourceByCycle, merchantBreakdown, suggestions, ticketCycles, weekdayPattern, whatIf,
   type BenefitStatus, type BenefitWalletConfig,
 } from "@/lib/engine/benefitWallet";
 import {
@@ -99,11 +99,21 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
     const curWin = def >= 0 ? knownWindow(cycles[def], today, spentToday) : null;
     if (def > 0 && (!curWin || curWin.days < 7)) def -= 1;
     const bySource = foodSourceByCycle(wallet, entries, own.map((o) => ({ occurred_at: o.occurred_at, amount: o.amount })), today);
+    // Crédito fora do dia previsto: o Extrato diz de qual ciclo ele é.
+    const roles = new Map(creditAssignments(wallet, entries).map((a) => [a.entry_id, a]));
+    const creditNote = (id: string): string | null => {
+      const a = roles.get(id);
+      if (!a) return null;
+      if (a.role === "early") return `Recarga do ciclo de ${dm(a.reference_on)}, entrou antes`;
+      if (a.role === "late") return `Recarga do ciclo de ${dm(a.reference_on)}, entrou depois`;
+      if (a.role === "extra") return "Crédito extra";
+      return null;
+    };
     const statement: StatementRow[] = [
       ...entries.map((e) => ({
         id: e.id, date: e.occurred_on, source: "ticket" as const,
         kind: e.kind === "spend" ? "purchase" as const : e.kind === "credit" ? "credit" as const : e.kind === "balance_reading" ? "reading" as const : "adjustment" as const,
-        merchant: e.merchant ?? null, amount: e.amount, note: e.note ?? null, editable: isEditableBenefitEntry(e),
+        merchant: e.merchant ?? null, amount: e.amount, note: e.note ?? null, cycle_note: e.kind === "credit" ? creditNote(e.id) : null, editable: isEditableBenefitEntry(e),
       })),
       ...own.map((o) => ({ id: o.id, date: o.occurred_at, source: "own" as const, kind: "purchase" as const, merchant: o.merchant, amount: Math.abs(o.amount), editable: false })),
     ];
@@ -145,6 +155,8 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
   const simActive = rate !== null && Math.abs(rate - state.rate.per_day) > 0.005;
   const sim = rate !== null ? whatIf(state, rate) : null;
   const tl = todayLine(state, brl2, dm);
+  const funded = state.next_cycle_funded;
+  const fundedIsNext = !!funded && funded.reference_on === state.cycle.next;
   const capCycle = cycles[defaultIdx];
   const capWin = capCycle ? knownWindow(capCycle, today, spentToday) : null;
   const capOpp = capWin ? weekdayCapOpportunity(weekdayAverages(rows, "ticket", capWin.from, capWin.to)) : null;
@@ -186,7 +198,7 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
           <div className="flex flex-col gap-4">
             <section className="surface-card flex flex-col gap-3 p-5" data-testid="ticket-hero">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-muted-foreground">Saldo disponível</span>
+                <span className="text-sm font-medium text-muted-foreground">{funded ? "Saldo deste ciclo" : "Saldo disponível"}</span>
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${pill.cls}`}><span className={`h-2 w-2 rounded-full ${pill.dot}`} />{pill.text}</span>
               </div>
               {state.balance === null ? (
@@ -201,7 +213,24 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
                         : "Saldo informado hoje"}
                     </div>
                   </div>
-                  <div className="text-sm">Próxima recarga em <strong className="font-semibold">{dm(state.cycle.next)}</strong> · faltam {state.cycle.days_left} {state.cycle.days_left === 1 ? "dia" : "dias"}</div>
+                  {fundedIsNext
+                    ? <div className="text-sm">Este ciclo vai até <strong className="font-semibold">{dm(benefitAddDays(state.cycle.next, -1))}</strong> · faltam {state.cycle.days_left} {state.cycle.days_left === 1 ? "dia" : "dias"}</div>
+                    : <div className="text-sm">Próxima recarga em <strong className="font-semibold">{dm(state.cycle.next)}</strong> · faltam {state.cycle.days_left} {state.cycle.days_left === 1 ? "dia" : "dias"}</div>}
+                  {funded && (
+                    <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-sm leading-relaxed" data-testid="ticket-next-cycle-funded">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-semibold">Recarga de {dm(funded.reference_on)} já entrou</span>
+                        <span className="font-bold tabular-nums text-success">{brl2(funded.amount)}</span>
+                      </div>
+                      <div className="text-[13px] text-muted-foreground">
+                        Caiu em {funded.received_on.map(dm).join(" e ")}, antes do dia previsto. Fica guardada para o ciclo de {dm(funded.reference_on)} a {dm(funded.cycle_end)} e não entra no saldo deste ciclo.
+                        {state.card_balance !== null && <> No cartão agora: <strong className="font-semibold text-foreground">{brl2(state.card_balance)}</strong>.</>}
+                      </div>
+                    </div>
+                  )}
+                  {state.borrowed_from_next > 0.005 && funded && (
+                    <p className="rounded-xl bg-warning/15 p-3 text-sm" data-testid="ticket-borrowed-next">O saldo deste ciclo acabou: você já usou {brl2(state.borrowed_from_next)} da recarga de {dm(funded.reference_on)}, que precisa durar até {dm(funded.cycle_end)}.</p>
+                  )}
                   {/* Mensagem principal: dá para fechar o ciclo e quanto cabe por dia. */}
                   {tl && <p className="text-[15px] font-semibold leading-snug" data-testid="ticket-headline">{tl}</p>}
                   <div>
@@ -218,7 +247,9 @@ export function TicketView({ wallet, entries, own, ownReady, today, onAdd, onEdi
                       {state.carry_in !== null && state.carry_in > 0 && <div className="flex justify-between border-b border-border py-2"><dt>Sobra do ciclo anterior</dt><dd className="font-semibold text-success">+ {brl2(state.carry_in)}</dd></div>}
                       <div className="flex justify-between border-b border-border py-2"><dt>Crédito de {dm(state.cycle.start)}</dt><dd className="font-semibold text-success">+ {brl2(wallet.monthly_credit)}</dd></div>
                       <div className="flex justify-between border-b border-border py-2"><dt>Gastos lançados</dt><dd className="font-semibold">− {brl2(state.spent_in_cycle)}</dd></div>
-                      <div className="flex justify-between pt-2"><dt className="font-semibold">Saldo agora</dt><dd className="font-bold">{brl2(state.balance)}</dd></div>
+                      <div className={`flex justify-between pt-2 ${funded ? "border-b border-border pb-2" : ""}`}><dt className="font-semibold">{funded ? "Saldo deste ciclo" : "Saldo agora"}</dt><dd className="font-bold">{brl2(state.balance)}</dd></div>
+                      {funded && <div className="flex justify-between border-b border-border py-2"><dt>Recarga de {dm(funded.reference_on)}, guardada</dt><dd className="font-semibold text-success">+ {brl2(funded.amount)}</dd></div>}
+                      {funded && state.card_balance !== null && <div className="flex justify-between pt-2"><dt className="font-semibold">No cartão</dt><dd className="font-bold">{brl2(state.card_balance)}</dd></div>}
                     </dl>
                   </details>
                 </>

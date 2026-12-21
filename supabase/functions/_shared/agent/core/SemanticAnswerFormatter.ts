@@ -188,6 +188,12 @@ function formatPeriodTransactions(result: any): string | null {
   return lines.join("\n");
 }
 
+/** Véspera de uma data ISO, em DD/MM (último dia de um ciclo que termina antes da recarga). */
+function dmMinus1(iso: string): string {
+  const d = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)) - 1));
+  return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
 function formatBenefitStatus(result: any): string | null {
   if (!result || result.engine !== "get_benefit_status") return null;
   if (result.enabled === false || result.configured === false) return headline(result);
@@ -196,15 +202,29 @@ function formatBenefitStatus(result: any): string | null {
     return "Ainda não tenho uma leitura do seu saldo de Ticket Alimentação. Me diga quanto aparece no app do ticket hoje (ex.: “ticket 412,40”) e eu passo a acompanhar.";
   }
   const est = result.estimated ? " (estimado a partir da última leitura)" : "";
-  lines.push(`Seu Ticket Alimentação tem *${BRL.format(Number(result.balance))}*${est}.`);
   const c = result.cycle ?? {};
-  if (c.next) lines.push(`Faltam *${Number(c.days_left)} dias* para o próximo crédito (${dm(c.next)}).`);
+  const funded = result.next_cycle_funded;
+  // Recarga que caiu antes do dia previsto é do próximo ciclo: o saldo do ciclo vem primeiro, a recarga guardada à parte.
+  const fundedNext = funded && c.next && funded.reference_on === c.next;
+  const lastDay = c.next ? dmMinus1(c.next) : null;
+  if (funded) {
+    lines.push(`O saldo deste ciclo do Ticket Alimentação é *${BRL.format(Number(result.balance))}*${est}.`);
+    lines.push(`A recarga de ${dm(funded.reference_on)} já entrou em ${(funded.received_on ?? []).map((d: string) => dm(d)).join(" e ")}: *${BRL.format(Number(funded.amount))}* guardados para o ciclo de ${dm(funded.reference_on)} a ${dm(funded.cycle_end)}${result.card_balance != null ? ` (no cartão aparecem *${BRL.format(Number(result.card_balance))}*)` : ""}.`);
+    if (Number(result.borrowed_from_next) > 0) lines.push(`Você já usou *${BRL.format(Number(result.borrowed_from_next))}* dessa recarga, que precisa durar até ${dm(funded.cycle_end)}.`);
+  } else {
+    lines.push(`Seu Ticket Alimentação tem *${BRL.format(Number(result.balance))}*${est}.`);
+  }
+  if (c.next) lines.push(fundedNext ? `Este ciclo vai até ${lastDay}: faltam *${Number(c.days_left)} dias*.` : `Faltam *${Number(c.days_left)} dias* para o próximo crédito (${dm(c.next)}).`);
   const p = result.projection;
   if (p && p.status !== "unknown") {
     if (p.depletion_date) {
-      lines.push(`No seu ritmo (*${BRL.format(Number(result.rate_per_day))}/dia*), o saldo acaba em *${dm(p.depletion_date)}* e faltam cerca de *${BRL.format(Number(p.shortfall))}* até o crédito.`);
+      lines.push(fundedNext
+        ? `No seu ritmo (*${BRL.format(Number(result.rate_per_day))}/dia*), o saldo deste ciclo acaba em *${dm(p.depletion_date)}*; os cerca de *${BRL.format(Number(p.shortfall))}* que faltam até ${lastDay} sairiam da recarga já guardada.`
+        : `No seu ritmo (*${BRL.format(Number(result.rate_per_day))}/dia*), o saldo acaba em *${dm(p.depletion_date)}* e faltam cerca de *${BRL.format(Number(p.shortfall))}* até o crédito.`);
     } else {
-      lines.push(`No seu ritmo (*${BRL.format(Number(result.rate_per_day))}/dia*), o saldo cobre até o próximo crédito e ainda sobram *${BRL.format(Number(p.leftover))}*.`);
+      lines.push(fundedNext
+        ? `No seu ritmo (*${BRL.format(Number(result.rate_per_day))}/dia*), o saldo deste ciclo cobre até ${lastDay} e ainda sobram *${BRL.format(Number(p.leftover))}*.`
+        : `No seu ritmo (*${BRL.format(Number(result.rate_per_day))}/dia*), o saldo cobre até o próximo crédito e ainda sobram *${BRL.format(Number(p.leftover))}*.`);
     }
   }
   if (result.ideal_per_day != null) lines.push(`Para fechar o ciclo, o ideal é gastar até *${BRL.format(Number(result.ideal_per_day))}/dia*.`);

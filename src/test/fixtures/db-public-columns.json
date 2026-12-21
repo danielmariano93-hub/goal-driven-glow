@@ -887,6 +887,7 @@
 "merchant",
 "note",
 "occurred_on",
+"reference_on",
 "source",
 "user_id",
 "wallet_id"

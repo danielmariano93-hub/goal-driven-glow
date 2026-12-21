@@ -35,6 +35,9 @@ export const PERSONAS = [
     goals: [{ name: "Reserva de emergência", target_amount: 15000 }],
     habits: [{ title: "Ler 10 páginas", kind: "do_daily", area: "mind" }, { title: "Treinar", kind: "do_weekly_count", area: "body", weekly_target: 3 }],
     spending_goals: [{ category: "Mercado", limit: 900, baseline: 1300 }],
+    // Ticket Alimentação com a recarga do próximo ciclo caindo antes do dia previsto (caso real de 21/12: a empresa
+    // antecipou a recarga de 27/12 para 18/12). O saldo do ciclo não pode ficar inflado com ela.
+    benefit: { monthly_credit: 900, carries_over: true, early: true },
     investments: [{ name: "Tesouro Selic", category: "Renda fixa", institution: "Tesouro Direto", invested_amount: 3000 }, { name: "CDB Banco Teste", category: "Renda fixa", institution: "Banco Teste", invested_amount: 1500 }] },
   { id: "autonomo_irregular", nome: "Rafael (autônomo)", desc: "renda que oscila de mês a mês",
     income: [["Projeto site", "Renda Extra", 9, 3200, 0.8], ["Projeto logo", "Renda Extra", 21, 1800, 0.9]], fixed: [["Aluguel", "Moradia", 5, 1100, 0]],
@@ -82,6 +85,40 @@ export const PERSONAS = [
 
 const MONTHS_BACK = 6;
 
+const addDaysIso = (iso, n) => ymd(new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10) + n)));
+const creditOn = (y, m0, day) => ymd(new Date(Date.UTC(y, m0, Math.min(day, new Date(Date.UTC(y, m0 + 1, 0)).getUTCDate()))));
+
+/**
+ * Ticket Alimentação da persona, montado em torno de `ref`: o dia da recarga cai ~6 dias depois de hoje, a recarga deste
+ * ciclo entrou no dia certo, houve 3 gastos e a recarga do PRÓXIMO ciclo já caiu 3 dias atrás (antecipada). O gabarito é
+ * conta simples sobre essas linhas (não usa o motor do app): saldo do ciclo = leitura + recarga − gastos; o cartão
+ * mostra isso mais a recarga antecipada.
+ */
+export function buildBenefit(b, ref) {
+  const today = ymd(ref);
+  const creditDay = Math.min(28, Number(addDaysIso(today, 6).slice(8, 10)));
+  const y = ref.getUTCFullYear(), m = ref.getUTCMonth();
+  const thisMonth = creditOn(y, m, creditDay);
+  const next = thisMonth > today ? thisMonth : creditOn(y, m + 1, creditDay);
+  const prev = thisMonth <= today ? thisMonth : creditOn(y, m - 1, creditDay);
+  const reading = 140, spend = 35;
+  const entries = [
+    { kind: "balance_reading", amount: reading, occurred_on: addDaysIso(prev, -1) },
+    { kind: "credit", amount: b.monthly_credit, occurred_on: prev },
+    { kind: "spend", amount: spend, occurred_on: addDaysIso(prev, 2), merchant: "Restaurante" },
+    { kind: "spend", amount: spend, occurred_on: addDaysIso(prev, 8), merchant: "Padaria" },
+    { kind: "spend", amount: spend, occurred_on: addDaysIso(prev, 14), merchant: "Restaurante" },
+  ];
+  if (b.early) entries.push({ kind: "credit", amount: b.monthly_credit, occurred_on: addDaysIso(today, -3) });
+  const cycle = round2(reading + b.monthly_credit - 3 * spend);
+  const funded = b.early ? b.monthly_credit : 0;
+  return {
+    wallet: { name: "Ticket Alimentação", kind: "food", monthly_credit: b.monthly_credit, credit_day: creditDay, carries_over: b.carries_over },
+    entries,
+    truth: { cycle, card: round2(cycle + funded), funded, next },
+  };
+}
+
 /** Gera accounts/transactions/debts/goals da persona. `ref` = data de referência (hoje, UTC). */
 export function buildSpec(persona, ref = new Date()) {
   const r = rng(`${persona.id}`);
@@ -117,6 +154,7 @@ export function buildSpec(persona, ref = new Date()) {
     habits: (persona.habits ?? []).map((h) => ({ ...h, started_on: ymd(monthAt(ref, 3)) })),
     spending_goals: (persona.spending_goals ?? []).map((g) => ({ ...g, start_date: ymd(monthAt(ref, 2)) })),
     investments: persona.investments ?? [],
+    ...(persona.benefit ? { benefit: buildBenefit(persona.benefit, ref) } : {}),
   };
 }
 
@@ -189,6 +227,12 @@ export function buildTruth(spec, ref = new Date()) {
     t["sgsav:M1"] = round2(sav);
     t["sgmet:M1"] = spec.spending_goals.filter((g) => (t[`cat:M1:${g.category}`] ?? 0) <= g.limit).length;
   }
+  // Ticket Alimentação: saldo do ciclo (sem a recarga antecipada), o que o cartão mostra e a recarga guardada.
+  if (spec.benefit) {
+    t["ben:cycle"] = spec.benefit.truth.cycle;
+    t["ben:card"] = spec.benefit.truth.card;
+    if (spec.benefit.truth.funded) t["ben:funded"] = spec.benefit.truth.funded;
+  }
   t["debt:total"] = round2((spec.debts ?? []).reduce((s, d) => s + d.outstanding_balance, 0));
   t["debt:installments"] = round2((spec.debts ?? []).reduce((s, d) => s + d.installment_amount, 0));
   return t;
@@ -215,5 +259,6 @@ export function knownValues(spec, ref = new Date()) {
   for (const g of spec.spending_goals ?? []) { add(g.limit); add(g.baseline); }
   for (const i of spec.investments ?? []) { add(i.invested_amount); }
   for (const d of spec.debts ?? []) { add(d.original_amount); add(d.outstanding_balance); add(d.installment_amount); }
+  for (const e of spec.benefit?.entries ?? []) add(e.amount);
   return [...out];
 }
