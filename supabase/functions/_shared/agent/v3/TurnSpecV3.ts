@@ -44,6 +44,7 @@ export type FinancialMetricV3 =
   | "financial_health"
   | "benefit_balance"
   | "card_invoice"
+  | "spendable_amount"
   | "transaction_list";
 export type FinancialOperationV3 =
   | "value"
