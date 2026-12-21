@@ -21,11 +21,19 @@ export function HomeTicketCard() {
   if (state.balance === null) return null;
   const p = state.projection;
   const tone = p?.status === "short" ? "text-destructive" : p?.status === "tight" ? "text-warning" : "text-success";
-  const line = !p || p.status === "unknown"
-    ? `Próximo crédito em ${dm(state.cycle.next)}.`
-    : p.depletion_date
-      ? `No seu ritmo, acaba em ${dm(p.depletion_date)}; o crédito vem em ${dm(state.cycle.next)}.`
-      : `No seu ritmo, cobre até o próximo crédito (${dm(state.cycle.next)}).`;
+  const funded = state.next_cycle_funded;
+  const kept = funded ? `a recarga de ${dm(funded.reference_on)} já entrou e está guardada` : "";
+  const line = funded
+    ? !p || p.status === "unknown"
+      ? `Saldo deste ciclo: ${kept}.`
+      : p.depletion_date
+        ? `No seu ritmo, o saldo deste ciclo acaba em ${dm(p.depletion_date)}; ${kept}.`
+        : `No seu ritmo, cobre este ciclo; ${kept}.`
+    : !p || p.status === "unknown"
+      ? `Próximo crédito em ${dm(state.cycle.next)}.`
+      : p.depletion_date
+        ? `No seu ritmo, acaba em ${dm(p.depletion_date)}; o crédito vem em ${dm(state.cycle.next)}.`
+        : `No seu ritmo, cobre até o próximo crédito (${dm(state.cycle.next)}).`;
 
   return (
     <Link to="/app/ticket" className="surface-card flex items-center gap-3 p-4 active:bg-secondary/50" aria-label="Abrir Ticket Alimentação">

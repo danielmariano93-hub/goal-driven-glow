@@ -75,8 +75,8 @@ export default function TicketAlimentacao() {
         }}
         onRemove={(id) => remove.mutate(id, { onSuccess: () => toast.success("Lançamento excluído"), onError: () => toast.error("Não consegui excluir agora.") })}
       />
-      <EntrySheet open={sheet} onOpenChange={setSheet} walletId={wallet.id} today={today} initialMode={sheetMode} />
-      <EntrySheet open={!!editing} onOpenChange={(v) => { if (!v) setEditing(null); }} walletId={wallet.id} today={today} entry={editing} />
+      <EntrySheet open={sheet} onOpenChange={setSheet} walletId={wallet.id} today={today} initialMode={sheetMode} creditDay={wallet.credit_day} />
+      <EntrySheet open={!!editing} onOpenChange={(v) => { if (!v) setEditing(null); }} walletId={wallet.id} today={today} entry={editing} creditDay={wallet.credit_day} />
       <StatementImportSheet open={importing} onOpenChange={setImporting} walletId={wallet.id} entries={entries} />
     </div>
   );

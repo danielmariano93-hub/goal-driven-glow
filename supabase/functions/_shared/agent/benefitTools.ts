@@ -47,7 +47,7 @@ export async function get_benefit_status(ctx: ToolContext, args?: { per_day?: nu
     return { ok: true, result: { engine: "get_benefit_status", enabled: true, configured: false, answer_format: { headline: "Você ainda não cadastrou o seu Ticket Alimentação. Abra Ticket Alimentação no app, informe o valor, o dia em que ele cai e o saldo de hoje." } } };
   }
   const entriesRes = await ctx.sb.from("benefit_entries")
-    .select("id,kind,amount,occurred_on,merchant").eq("wallet_id", String(w.id)).eq("user_id", ctx.user_id)
+    .select("id,kind,amount,occurred_on,merchant,reference_on").eq("wallet_id", String(w.id)).eq("user_id", ctx.user_id)
     .order("occurred_on", { ascending: true }).limit(5000);
   if (entriesRes.error) return { ok: false, error: `benefit_entries_failed:${entriesRes.error.message}` };
   const entries: BenefitEntry[] = ((entriesRes.data ?? []) as Array<Record<string, unknown>>)
@@ -55,6 +55,7 @@ export async function get_benefit_status(ctx: ToolContext, args?: { per_day?: nu
     .map((r) => ({
       id: String(r.id), kind: r.kind as BenefitKind, amount: Number(r.amount),
       occurred_on: String(r.occurred_on).slice(0, 10), merchant: (r.merchant as string | null) ?? null,
+      reference_on: r.reference_on ? String(r.reference_on).slice(0, 10) : null,
     }));
   const cfg: BenefitWalletConfig = { monthly_credit: Number(w.monthly_credit), credit_day: Number(w.credit_day), carries_over: w.carries_over === true };
   const state = computeBenefitState(cfg, entries, today);
@@ -72,7 +73,11 @@ export async function get_benefit_status(ctx: ToolContext, args?: { per_day?: nu
       wallet: { name: String(w.name), monthly_credit: cfg.monthly_credit, credit_day: cfg.credit_day, carries_over: cfg.carries_over },
       today,
       cycle: state.cycle,
+      // `balance` = saldo do ciclo atual. Recarga que caiu antes do dia previsto é do próximo ciclo e vem à parte.
       balance: state.balance,
+      card_balance: state.card_balance,
+      next_cycle_funded: state.next_cycle_funded,
+      borrowed_from_next: state.borrowed_from_next,
       estimated: state.estimated,
       needs_reading: state.needs_reading,
       inconsistent: state.inconsistent,

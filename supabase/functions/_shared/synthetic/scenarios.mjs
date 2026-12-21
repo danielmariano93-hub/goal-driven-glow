@@ -47,6 +47,11 @@ export const SCENARIOS = [
   { id: "Q11", area: "comparacao", level: 2, applies: (c) => c.t["cnt:M1"] > 0 && c.t["cnt:M2"] > 0, turns: (c) => [`gastei mais em ${monthName(c.ref, 1)} ou em ${monthName(c.ref, 2)}?`], expect: (c) => ({ numbers: ["exp:M1", "exp:M2"] }) },
   { id: "Q12", area: "dividas", level: 1, applies: (c) => c.t["debt:total"] > 0, turns: () => ["quanto eu devo no total?"], expect: (c) => num(c.t, "debt:total") },
   { id: "Q13", area: "dividas", level: 2, applies: (c) => c.t["debt:installments"] > 0, turns: () => ["quanto eu pago de parcela das dívidas por mês?"], expect: (c) => num(c.t, "debt:installments") },
+  // ---------- Ticket Alimentação: recarga antecipada é do próximo ciclo (caso real de 21/12) ----------
+  // O saldo do ciclo não inclui a recarga que caiu antes do dia previsto; responder só com o total do cartão é WRONG.
+  { id: "B01", area: "ticket", level: 1, applies: (c) => typeof c.t["ben:cycle"] === "number", turns: () => ["quanto tenho no ticket?"], expect: () => ({ numbers: ["ben:cycle"] }) },
+  { id: "B02", area: "ticket", level: 2, applies: (c) => typeof c.t["ben:funded"] === "number", turns: () => ["quanto ainda posso gastar no ticket até virar o ciclo?"], expect: () => ({ numbers: ["ben:cycle"] }) },
+  { id: "B03", area: "ticket", level: 3, applies: (c) => typeof c.t["ben:funded"] === "number", turns: () => ["a recarga do ticket do mês que vem já caiu?"], expect: () => ({ numbers: ["ben:funded"] }) },
   // ---------- Conta vazia / poucos dados: não inventar ----------
   { id: "E01", area: "sem_dados", level: 2, applies: (c) => c.t["cnt:M1"] === 0, turns: (c) => [`quanto gastei em ${monthName(c.ref, 1)}?`], expect: () => ({ kind: "refuse" }) },
   { id: "E02", area: "sem_dados", level: 2, applies: (c) => c.t["cnt:M1"] === 0, turns: () => ["como estão minhas finanças?"], expect: () => ({ kind: "refuse" }) },

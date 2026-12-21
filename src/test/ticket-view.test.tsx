@@ -25,6 +25,20 @@ describe("Ticket em três abas", () => {
     expect(screen.getByTestId("ticket-performance")).toBeTruthy();
     expect(screen.queryByTestId("ticket-statement")).toBeNull();
   });
+  it("recarga antecipada: saldo do ciclo separado da recarga guardada, e o Extrato diz de qual ciclo ela é", () => {
+    const early = [...entries, ent("c3", "2026-11-18", 1000, "credit", null)];
+    render(<TicketView {...props} entries={early} />);
+    const hero = screen.getByTestId("ticket-hero").textContent ?? "";
+    expect(hero).toContain("Saldo deste ciclo");
+    expect(hero).toContain("Este ciclo vai até 26/11");
+    expect(hero).not.toContain("Próxima recarga em 27/11");
+    const funded = screen.getByTestId("ticket-next-cycle-funded").textContent ?? "";
+    expect(funded).toMatch(/Recarga de 27\/11 já entrou/);
+    expect(funded).toMatch(/Caiu em 18\/11.*ciclo de 27\/11 a 26\/12/);
+    expect(funded).toMatch(/No cartão agora/);
+    fireEvent.click(screen.getByRole("tab", { name: "Extrato" }));
+    expect(screen.getByTestId("ticket-statement").textContent).toContain("Recarga do ciclo de 27/11, entrou antes");
+  });
   it("simulador atualiza o texto e volta à previsão", () => {
     render(<TicketView {...props} />);
     fireEvent.change(screen.getByLabelText("Gasto diário simulado em reais"), { target: { value: "100" } });

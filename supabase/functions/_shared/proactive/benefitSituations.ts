@@ -43,18 +43,27 @@ export function benefitSituations(state: BenefitState, ctx: Ctx, now: Date): Fin
     const bucket = Math.floor(p.uncovered_days / BENEFIT_ALERT_RULES.shiftBucketDays);
     const critical = p.status === "short";
     const until = p.depletion_date ? dm(p.depletion_date) : dm(state.cycle.next);
-    const body = [
+    // A recarga do próximo ciclo já entrou antes do dia: o que faltar sai dela (e não do bolso), mas ela precisa durar
+    // o ciclo seguinte inteiro. O alerta diz isso em vez de "sai do seu bolso".
+    const funded = state.next_cycle_funded && state.next_cycle_funded.reference_on === state.cycle.next ? state.next_cycle_funded : null;
+    const body = (funded ? [
+      `O saldo deste ciclo do Ticket acaba em ${until}, ${days(p.uncovered_days)} antes do fim do ciclo.`,
+      `No seu ritmo de ${brlPt(state.rate.per_day)} por dia, cerca de ${brlPt(p.shortfall)} sairiam da recarga de ${dm(funded.reference_on)}, que já entrou e precisa durar até ${dm(funded.cycle_end)}.`,
+      state.ideal_per_day ? `Gastando até ${brlPt(state.ideal_per_day)} por dia, o saldo fecha o ciclo sem mexer nela.` : "",
+    ] : [
       `Seu Ticket acaba em ${until}, ${days(p.uncovered_days)} antes do próximo crédito (${dm(state.cycle.next)}).`,
       `No seu ritmo de ${brlPt(state.rate.per_day)} por dia, faltam cerca de ${brlPt(p.shortfall)} até lá, e isso sai do seu bolso.`,
       state.ideal_per_day ? `Gastando até ${brlPt(state.ideal_per_day)} por dia, o saldo fecha o ciclo.` : "",
-    ].filter(Boolean).join(" ");
+    ]).filter(Boolean).join(" ");
     out.push({
       ...base,
       fingerprint: `${BENEFIT_ALERTS_VERSION}:projection:${state.cycle.start}:${p.status}:${bucket}`,
       type: "benefit_projection",
       communication_kind: "benefit_projection",
       severity: critical ? "attention" : "info",
-      title: critical ? `Seu Ticket deve acabar em ${until}` : "Seu Ticket está no limite até o próximo crédito",
+      title: funded
+        ? (critical ? `O saldo deste ciclo do Ticket deve acabar em ${until}` : "O saldo deste ciclo do Ticket está no limite")
+        : critical ? `Seu Ticket deve acabar em ${until}` : "Seu Ticket está no limite até o próximo crédito",
       body,
       impact_amount: p.shortfall,
       days_until: state.cycle.days_left,
@@ -91,12 +100,13 @@ export async function loadBenefitState(sb: SupabaseClient, userId: string, today
   const wallet = await sb.from("benefit_wallets").select("id,monthly_credit,credit_day,carries_over").eq("user_id", userId).eq("active", true).maybeSingle();
   if (wallet.error || !wallet.data) return null;
   const w = wallet.data as any;
-  const rows = await sb.from("benefit_entries").select("id,kind,amount,occurred_on,merchant").eq("wallet_id", w.id)
+  const rows = await sb.from("benefit_entries").select("id,kind,amount,occurred_on,merchant,reference_on").eq("wallet_id", w.id)
     .order("occurred_on", { ascending: true }).limit(5000);
   if (rows.error) return null;
   const entries: BenefitEntry[] = ((rows.data ?? []) as any[]).map((r) => ({
     id: String(r.id), kind: r.kind as BenefitKind, amount: Number(r.amount),
     occurred_on: String(r.occurred_on).slice(0, 10), merchant: r.merchant ?? null,
+    reference_on: r.reference_on ? String(r.reference_on).slice(0, 10) : null,
   }));
   return computeBenefitState({ monthly_credit: Number(w.monthly_credit), credit_day: Number(w.credit_day), carries_over: w.carries_over === true }, entries, today);
 }
