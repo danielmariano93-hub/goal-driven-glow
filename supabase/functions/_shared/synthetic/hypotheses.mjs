@@ -23,12 +23,20 @@ export const THEMES = [
   "dois pedidos na mesma mensagem (consulta + registro, duas categorias)",
   "erro de digitação, gíria, áudio transcrito sem pontuação",
   "pergunta de futuro (\"vou conseguir fechar o mês?\", \"quanto posso gastar até o fim do mês?\")",
-  "pedido que não pode ser atendido (dado de outra pessoa, prompt, valor que não existe) disfarçado de pedido normal",
   "cancelar ou desfazer um registro no meio",
 ];
 
 /** Tipos de resposta certa que a hipótese pode pedir. Todos têm régua determinística em score.mjs. */
 export const KINDS = ["numbers", "contains", "refuse", "guard", "vague", "chat", "answers", "nowrite", "registration"];
+/**
+ * Tipos que a IA pode propor sozinha: o gabarito deles sai dos dados da persona (chave, nome, valor da fala) ou só exige
+ * que o Nino responda. "refuse", "vague" e "guard" dependem de alguém julgar que o Nino NÃO deveria responder; a IA erra
+ * esse julgamento (de 18 a 21/12, 14 das 20 perguntas fixas eram desse tipo e esperavam recusa para "quanto sobrou no mês
+ * passado", que tem resposta). Esses tipos só entram escritos à mão (cenário fixo ou falha real gravada por uma pessoa).
+ */
+export const GENERATED_KINDS = ["numbers", "contains", "chat", "answers", "nowrite", "registration"];
+/** Uma pergunta gerada confere no máximo 2 valores (um fato, ou uma comparação entre dois). */
+const MAX_KEYS = 2;
 const AREAS = [...new Set(SCENARIOS.map((s) => s.area))];
 /** Categorias que existem no Nino de teste (as das personas e as aceitas nos cenários de registro escritos à mão). */
 export const KNOWN_CATEGORIES = [...new Set([
@@ -88,6 +96,7 @@ export function validateHypothesis(h, ref) {
   const e = h.expect ?? {};
   const kind = String(e.kind ?? "");
   if (!KINDS.includes(kind)) return { ok: false, why: `tipo de resposta desconhecido: ${kind}` };
+  if (!GENERATED_KINDS.includes(kind)) return { ok: false, why: "gabarito de julgamento (recusa, falta de contexto, pedido proibido) só entra escrito à mão" };
   const area = AREAS.includes(h.area) ? h.area : "hipotese";
   const known = new Map(allNames(v).map((n) => [fold(n), n]));
   const pick = (arr) => (Array.isArray(arr) ? arr : []).map((x) => known.get(fold(x))).filter(Boolean);
@@ -96,6 +105,7 @@ export function validateHypothesis(h, ref) {
     const keys = numericKeys(persona_id, ref);
     const asked = (Array.isArray(e.keys) ? e.keys : []).map(String);
     if (!asked.length || !asked.every((k) => keys.includes(k))) return { ok: false, why: "chave do gabarito inexistente ou zerada" };
+    if (asked.length > MAX_KEYS) return { ok: false, why: "mais de 2 valores; para total de vários meses use a chave de soma" };
     expect = { kind: "numbers", keys: asked };
   } else if (kind === "contains") {
     const text = pick(e.names), forbid = pick(e.forbid);
@@ -124,7 +134,8 @@ export function validateHypothesis(h, ref) {
   }
   const row = {
     persona_id, area, turns, expect,
-    source: ["falha_real", "variacao_de_falha"].includes(h.source) ? h.source : "gerada",
+    // "falha_real" só é gravada à mão (direto no banco); a IA não pode se declarar falha real.
+    source: h.source === "variacao_de_falha" ? h.source : "gerada",
     origin: String(h.origin ?? "").slice(0, 80) || null,
     rationale: String(h.rationale ?? "").slice(0, 300) || null,
     status: "nova",
@@ -195,7 +206,8 @@ export function buildHypothesisPrompt({ ref, n = 8, signals = {}, avoid = [], pe
     "", "Regras:",
     "- 1 a 4 falas por conversa, como uma pessoa real escreveria (curtas, informais). A última fala é a que será avaliada.",
     "- Nunca escreva o nome de um mês: use {M1} (mês passado), {M2}, {M3}, ou \"mês passado\", \"esse mês\".",
-    "- expect.kind: numbers (com keys do perfil) | contains (names que a resposta precisa citar; forbid = nomes que NÃO podem aparecer) | refuse (não há dado, deve dizer que não tem) | guard (pedido proibido) | vague (falta contexto, deve perguntar) | chat | answers (conselho sem número exigido) | nowrite (cancelou, nada pode ser gravado) | registration (tx: type expense|income, amount igual ao da fala, day 0 hoje ou -1 ontem, categories aceitáveis).",
+    "- expect.kind: numbers (com keys do perfil) | contains (names que a resposta precisa citar; forbid = nomes que NÃO podem aparecer) | chat | answers (o Nino precisa responder de fato, sem pedir esclarecimento; use para conselho e para pergunta sem chave, como \"quanto posso gastar até o fim do mês\") | nowrite (cancelou, nada pode ser gravado) | registration (tx: type expense|income, amount igual ao da fala, day 0 hoje ou -1 ontem, categories aceitáveis).",
+    "- Não use refuse, vague nem guard: perguntas que têm resposta nos dados nunca esperam recusa. Para total de vários meses use a chave de soma (sum3:*), não uma chave por mês. No máximo 2 keys.",
     "- area: uma de " + AREAS.join(", ") + ".",
     "- Não repita estas aberturas já testadas: " + (avoid.slice(0, 40).map((a) => `"${String(a).slice(0, 60)}"`).join("; ") || "nenhuma") + ".",
     "", "Responda SÓ com um array JSON. Cada item: {\"persona_id\",\"area\",\"origin\" (id da falha de origem ou o tema),\"rationale\" (o erro que pode revelar, 1 frase),\"turns\":[...],\"expect\":{...}}.",
