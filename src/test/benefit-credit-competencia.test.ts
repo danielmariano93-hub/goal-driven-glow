@@ -173,3 +173,18 @@ describe("bateria sintética: persona com recarga antecipada", async () => {
     expect(sc.some((x) => x.applies(rafael))).toBe(false);
   });
 });
+
+describe("Nino na voz da conversa: a recarga guardada não some", async () => {
+  const { guardComposedReply } = await import("../../supabase/functions/_shared/agent/v3/ConversationalComposerV3");
+  const evidence = [{ engine: "get_benefit_status", balance: 935, card_balance: 1835, next_cycle_funded: { amount: 900, reference_on: "2026-12-27", received_on: ["2026-12-18"], cycle_end: "2027-01-26" } }];
+  const body = "O saldo deste ciclo do Ticket Alimentação é *R$ 935,00*.\nA recarga de 27/12 já entrou em 18/12: *R$ 900,00* guardados para o ciclo de 27/12 a 26/01 (no cartão aparecem *R$ 1.835,00*).";
+  const input = { kind: "answer", user_text: "a recarga do ticket do mês que vem já caiu?", deterministic_body: body, evidence, history: [], channel: "whatsapp", relationship_context: null, allow_offer: false, capture_memory: false, today: "2026-12-21" } as never;
+  it("resposta só com o saldo do ciclo volta para o texto determinístico", () => {
+    const g = guardComposedReply({ text: "Você tem R$ 935,00 no ciclo atual do Ticket Alimentação.", input });
+    expect(g.violations).toContain("benefit_next_cycle_funded_missing");
+  });
+  it("resposta que cita a recarga guardada passa", () => {
+    const g = guardComposedReply({ text: "Sim: a recarga de R$ 900,00 já entrou em 18/12 e está guardada para o ciclo de 27/12 a 26/01. Neste ciclo você tem R$ 935,00.", input });
+    expect(g.violations).not.toContain("benefit_next_cycle_funded_missing");
+  });
+});
