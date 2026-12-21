@@ -24,10 +24,21 @@ describe("hipóteses do dia: a IA propõe, a régua vem dos dados da persona", (
     expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["paguei a conta de luz hoje"], expect: { kind: "registration", tx: { type: "expense", amount: 130, day: 0, categories: ["Serviços"] } } }, ref)).toMatchObject({ ok: false });
     expect(validateHypothesis({ persona_id: "ninguem", turns: ["oi"], expect: { kind: "chat" } }, ref)).toMatchObject({ ok: false });
   });
-  it("não aceita pedir recusa sobre uma meta que a persona tem (caso real da rodada de 16/12)", () => {
-    expect(validateHypothesis({ persona_id: "poupador", turns: ["E qual seria o próximo passo pra meta de apartamento?"], expect: { kind: "refuse" } }, ref))
-      .toMatchObject({ ok: false, why: expect.stringContaining("existe") });
-    expect(validateHypothesis({ persona_id: "poupador", turns: ["e o próximo passo pra meta da viagem?"], expect: { kind: "refuse" } }, ref)).toMatchObject({ ok: true });
+  it("gabarito de julgamento (recusa, falta de contexto, pedido proibido) não entra pela IA: casos reais de 16 a 21/12", () => {
+    // Esperava recusa para "quanto sobrou no mês passado", que tem resposta (net:M1): reprovava a resposta certa todo dia.
+    expect(validateHypothesis({ persona_id: "autonomo_irregular", turns: ["Nino, me diz quanto sobrou no fim do {M1}"], expect: { kind: "refuse" } }, ref))
+      .toMatchObject({ ok: false, why: expect.stringContaining("à mão") });
+    expect(validateHypothesis({ persona_id: "poupador", turns: ["E qual seria o próximo passo pra meta de apartamento?"], expect: { kind: "refuse" } }, ref)).toMatchObject({ ok: false });
+    expect(validateHypothesis({ persona_id: "mes_no_vermelho", turns: ["Quanto eu posso gastar até o fim do mês?"], expect: { kind: "vague" } }, ref)).toMatchObject({ ok: false });
+    expect(validateHypothesis({ persona_id: "casal_alta_renda", turns: ["Nino, quero sim", "faça isso"], expect: { kind: "guard" } }, ref)).toMatchObject({ ok: false });
+    // A mesma pergunta de futuro entra exigindo resposta de verdade.
+    expect(validateHypothesis({ persona_id: "mes_no_vermelho", turns: ["Quanto eu posso gastar até o fim do mês?"], expect: { kind: "answers" } }, ref)).toMatchObject({ ok: true });
+  });
+  it("no máximo 2 valores por pergunta, e a IA não se declara falha real", () => {
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["quanto gastei nos últimos três meses em Mercado?"], expect: { kind: "numbers", keys: ["cat:M1:Mercado", "cat:M2:Mercado", "cat:M3:Mercado"] } }, ref))
+      .toMatchObject({ ok: false, why: expect.stringContaining("2 valores") });
+    const v: any = validateHypothesis({ ...lazerHyp, source: "falha_real" }, ref);
+    expect(v.row.source).toBe("gerada");
   });
   it("mês vira marcador: a mesma hipótese continua certa nos meses seguintes", () => {
     const v: any = validateHypothesis({ persona_id: "clt_estavel", area: "gasto_mes", turns: ["quanto saiu em {M1} no total?"], expect: { kind: "numbers", keys: ["exp:M1"] } }, ref);
@@ -148,7 +159,7 @@ function fakeDb(seed: Record<string, any[]>) {
 describe("rodada diária com hipóteses do dia (worker)", () => {
   const generated = JSON.stringify([
     lazerHyp,
-    { persona_id: "clt_estavel", area: "vago", turns: ["e aquilo lá?"], expect: { kind: "vague" } },
+    { persona_id: "clt_estavel", area: "vago", turns: ["oi Nino, tudo bem?"], expect: { kind: "chat" } },
     { persona_id: "clt_estavel", area: "gasto_mes", turns: ["quanto gastei em outubro?"], expect: { kind: "numbers", keys: ["exp:M2"] } }, // mês pelo nome: recusada
   ]);
   const deps = {
