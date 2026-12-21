@@ -1,6 +1,7 @@
 // GERADO POR scripts/sync-finance-core.mjs — NÃO EDITAR À MÃO.
 // Fonte canônica: src/lib/engine/<module>.ts (finance_contract.v4)
 import { round2, type RecurringRow, type TransactionRow } from "./facts.ts";
+import { civilAddMonths, civilDaysBetween } from "./civilDate.ts";
 
 export type IncomeFrequency = "mensal" | "quinzenal" | "semanal" | "variavel";
 
@@ -30,7 +31,13 @@ export interface FutureIncomeProjection {
   formulaVersion: string;
 }
 
-export const FUTURE_INCOME_FORMULA_VERSION = "future_income.v1";
+export const FUTURE_INCOME_FORMULA_VERSION = "future_income.v2";
+
+/** Folga em torno do dia previsto em que a entrada ainda conta como "no dia". */
+export const INCOME_MATCH_DAYS = 3;
+/** Até quantos dias ANTES do dia previsto uma entrada de valor parecido conta como pagamento antecipado
+ *  (ex.: salário de 27/12 pago em 18/12 por causa das festas). Mesma janela da recarga do Ticket. */
+export const INCOME_EARLY_MAX_DAYS = 20;
 
 type Input = {
   settings?: FinancialIncomeSettings | null;
@@ -133,21 +140,38 @@ function inferredEvents(input: Input): FutureIncomeEvent[] {
 
 /**
  * Estima somente entradas ainda futuras. Lançamentos planejados e recorrências
- * têm precedência; recebimentos confirmados no mesmo ciclo também suprimem a
- * estimativa para impedir dupla contagem.
+ * têm precedência; recebimentos confirmados também suprimem a estimativa para
+ * impedir dupla contagem: no dia previsto (± `INCOME_MATCH_DAYS`) ou ANTES dele,
+ * até `INCOME_EARLY_MAX_DAYS` (pagamento antecipado). Cada recebimento cobre uma
+ * só entrada prevista, e um recebimento que já cobre a entrada do seu próprio
+ * dia não cobre a seguinte.
  */
 export function computeFutureIncomeProjection(input: Input): FutureIncomeProjection {
   const todayIso = iso(input.today);
   const explicit = explicitIncomeEvents(input);
   const candidates = configuredEvents(input);
   const selected = candidates.length > 0 ? candidates : inferredEvents(input);
-  const confirmed = input.txs
-    .filter((t) => t.status === "confirmed" && t.type === "income" && t.occurred_at.slice(0, 7) === todayIso.slice(0, 7))
-    .map((t) => ({ date: t.occurred_at.slice(0, 10), amount: Number(t.amount || 0) }));
+  const earliest = civilAddMonths(todayIso, -1);
+  // Dias previstos deste mês e do anterior: um recebimento perto de um deles É aquela entrada (no dia) e não pode
+  // ser lido como antecipação de outra (ex.: quinzenal 5 e 20; o pagamento do dia 5 não cobre o do dia 20).
+  const scheduled = [...new Set(selected.flatMap((e) => [e.date, civilAddMonths(e.date, -1)]))];
+  const known = [
+    ...explicit,
+    ...input.txs
+      .filter((t) => t.status === "confirmed" && t.type === "income" && t.occurred_at.slice(0, 10) >= earliest && t.occurred_at.slice(0, 10) <= input.periodEnd)
+      .map((t) => ({ date: t.occurred_at.slice(0, 10), amount: Number(t.amount || 0) })),
+  ].map((k) => ({ ...k, onTime: scheduled.find((d) => dayDistance(d, k.date) <= INCOME_MATCH_DAYS) ?? null, used: false }));
+  const covers = (k: (typeof known)[number], event: FutureIncomeEvent) => {
+    if (k.used || !amountMatches(k.amount, event.amount)) return false;
+    if (k.onTime) return k.onTime === event.date;
+    const early = civilDaysBetween(k.date, event.date);
+    return early > 0 && early <= INCOME_EARLY_MAX_DAYS;
+  };
   const events = selected.filter((event) => {
     if (event.date <= todayIso || event.date > input.periodEnd) return false;
-    const duplicate = [...explicit, ...confirmed].some((known) => dayDistance(known.date, event.date) <= 3 && amountMatches(known.amount, event.amount));
-    return !duplicate;
+    const match = known.find((k) => covers(k, event));
+    if (match) { match.used = true; return false; }
+    return true;
   });
   return {
     events,
