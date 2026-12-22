@@ -8,6 +8,7 @@
 import { daysInMonth, previousMonth, today as localToday } from "../../finance-core/ninoClock.ts";
 
 import type { CanonicalConversationTurnContract } from "./ConversationTurnContract.ts";
+import { fixWordTypos } from "../../text/wordTypos.ts";
 
 /**
  * Grounding eligibility is part of the canonical boundary: do not convert
@@ -65,24 +66,7 @@ const normalize = (text: string) => String(text ?? "").toLowerCase().normalize("
 // Palavras de "mês inteiro" com um erro de digitação (troca, falta, sobra ou inversão de uma letra):
 // "novembro inetiro" é "novembro inteiro". Só palavras longas, para não confundir com outras.
 const FULL_WORDS = ["inteiro", "inteira", "completo", "completa", "fechado", "fechada"];
-function oneEditAway(a: string, b: string): boolean {
-  if (a === b) return true;
-  if (Math.abs(a.length - b.length) > 1) return false;
-  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-    }
-  }
-  return d[a.length][b.length] <= 1;
-}
-const fixFullTypos = (message: string) => message.split(" ").map((word) => {
-  if (word.length < 6 || FULL_WORDS.includes(word)) return word;
-  return FULL_WORDS.find((full) => oneEditAway(word, full)) ?? word;
-}).join(" ");
+const fixFullTypos = (message: string) => fixWordTypos(message, FULL_WORDS);
 
 const comp = /\b(compar(?:a|ando|ar|acao|ado|e|o)?|versus|vs|diferenc|relacao|mais ou menos|aument|dimin|subiu|caiu)\b/;
 const current = /\b(?:esse|este|neste|nesse) mes\b|\b(?:ate|até) (?:agora|hoje|o momento)\b/;
