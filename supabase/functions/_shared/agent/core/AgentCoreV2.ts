@@ -58,7 +58,7 @@ import { MAX_IR_QUERIES, type DialogueActLabel } from "./FinancialQueryIR.ts";
 import { executionPlanTelemetry } from "./ExecutionPlanTelemetry.ts";
 import { inheritedScopeNote, type ScopeFilter } from "./InheritedScopeNote.ts";
 import { estimateCost } from "./Observability.ts";
-import { PROTECTED_ENGINE_FAILURE_REPLY } from "./ProtectedAnalyticalRouting.ts";
+import { PROTECTED_ENGINE_FAILURE_REPLY, READ_ENGINE_FAILURE_REPLY } from "./ProtectedAnalyticalRouting.ts";
 import { executeDeterministicCapability } from "./DeterministicAnswers.ts";
 import { resolveV2DeterministicReadCapability } from "./V2DeterministicHumanGate.ts";
 import { resolveBrainAdvisory } from "./BrainAdvisoryBridge.ts";
@@ -1591,6 +1591,8 @@ async function executeContract(
 
   const plan = buildTurnPlan({ text: canonical, history: [] });
   const comparisonIntent = contract.financial_read?.queries.some((query) => query.operation === "compare") ?? false;
+  // A recusa honesta fala de "comparação" só quando a pergunta é mesmo uma comparação.
+  const engineFailureReply = comparisonIntent ? PROTECTED_ENGINE_FAILURE_REPLY : READ_ENGINE_FAILURE_REPLY;
   const comparisonExpressions = comparisonPeriodExpressions(contract);
   const statisticalTargetExpression = contract.financial_read?.queries.find((query) =>
     query.operation === "compare"
@@ -1701,7 +1703,7 @@ async function executeContract(
     typical_monthly_enabled: true,
     generic_aggregate_enabled: await isEnabled("generic_aggregate_v1", input.user_id).catch(() => false),
     authoritative_contract: true,
-    failure_reply: PROTECTED_ENGINE_FAILURE_REPLY,
+    failure_reply: engineFailureReply,
   }, {
     compile: async (args) => {
       if (args.replan) return null;
@@ -1828,7 +1830,7 @@ async function executeContract(
 
   if (!semantic) {
     return {
-      contract, reply: PROTECTED_ENGINE_FAILURE_REPLY, reply_kind: "info", path: "deterministic_fallback",
+      contract, reply: engineFailureReply, reply_kind: "info", path: "deterministic_fallback",
       compose_kind: "recovery", evidence: [], error: "authoritative_semantic_pipeline_failed",
     };
   }
@@ -1872,7 +1874,7 @@ async function executeContract(
   const honestDomainFailure = semantic.telemetry?.executed_by === "honest_domain_failure";
   const fulfillmentBlocked = !!fulfillment && !fulfillment.ok && !!semantic.turn && !honestDomainFailure;
   if (fulfillmentBlocked) {
-    reply = PROTECTED_ENGINE_FAILURE_REPLY;
+    reply = engineFailureReply;
     replyKind = "info";
   }
   if (replyKind === "info" && !fulfillmentBlocked && suggestionsAllowed(ctx.durableUserContext)) {
