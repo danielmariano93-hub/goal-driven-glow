@@ -105,7 +105,25 @@ function explicitPeriodMentions(reply: string): Array<{ token: string; from: str
   return mentions;
 }
 
-const NEGATIVE_CASH_RX = /\b(?:caixa|saldo|conta)\b[^.?!\n]{0,40}\b(?:negativ[oa]s?|no vermelho)\b|\bficou\s+no\s+vermelho\b/i;
+const NEGATIVE_CASH_RX = /\b(?:caixa|saldo|conta)\b[^.?!\n]{0,40}\b(?:negativ[oa]s?|no vermelho)\b|\bficou\s+no\s+vermelho\b/gi;
+// "não fica negativo", "sem ficar no vermelho", "evita o vermelho": é o oposto da
+// afirmação que o gate barra. A negação precisa estar no mesmo trecho da frase.
+const CASH_NEGATION_RX = /\b(?:n[aã]o|nem|nunca|sem|evit\w*|longe)\b/i;
+
+/** Só conta a frase que AFIRMA caixa negativo; a que nega ou afasta o risco passa. */
+export function affirmsNegativeCash(reply: string): boolean {
+  for (const m of String(reply ?? "").matchAll(NEGATIVE_CASH_RX)) {
+    const start = m.index ?? 0;
+    const clauseStart = Math.max(
+      reply.lastIndexOf(".", start - 1), reply.lastIndexOf("!", start - 1), reply.lastIndexOf("?", start - 1),
+      reply.lastIndexOf("\n", start - 1), reply.lastIndexOf(";", start - 1),
+    ) + 1;
+    const lead = reply.slice(Math.max(clauseStart, start - 24), start);
+    if (CASH_NEGATION_RX.test(m[0]) || CASH_NEGATION_RX.test(lead)) continue;
+    return true;
+  }
+  return false;
+}
 
 export function groundReply(args: {
   reply: string;
@@ -224,7 +242,7 @@ export function groundReply(args: {
 
   // "o caixa ficou negativo / está no vermelho" só pode sair quando a evidência traz saldo negativo.
   // Antes o compositor escrevia isso por impressão, com saldo positivo no resultado.
-  if (claims.length > 0 && NEGATIVE_CASH_RX.test(reply) && !values.some((v) => v < 0)) {
+  if (claims.length > 0 && affirmsNegativeCash(reply) && !values.some((v) => v < 0)) {
     verdicts.push({ kind: "absence", token: "negative_cash", status: "semantic_mismatch", detail: "negative_cash_not_in_evidence" });
   }
 

@@ -120,3 +120,12 @@ export const PROTECTED_SCOPE_MISSING_REPLY =
 export const PROTECTED_ENGINE_FAILURE_REPLY =
   "Não consegui fechar essa comparação com confiança suficiente para te passar um número. "
   + "Prefiro não arriscar te mostrar algo errado. Me diga o período ou a categoria que você quer comparar e eu refaço certinho.";
+
+/**
+ * Mesma recusa honesta para leituras que NÃO são comparação ("quanto posso
+ * gastar", "quanto fica no caixa"). Falar em "comparação" ali confunde quem
+ * perguntou outra coisa.
+ */
+export const READ_ENGINE_FAILURE_REPLY =
+  "Não consegui confirmar esse número com segurança agora, e prefiro não te passar um valor errado. "
+  + "Pode me perguntar de novo? Se tiver um período em mente, me diga qual que eu refaço certinho.";
