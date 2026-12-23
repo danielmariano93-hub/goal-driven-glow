@@ -3386,6 +3386,8 @@
 "id",
 "notify_whatsapp",
 "ntfy_topic",
+"reminder_quiet_end_hour",
+"reminder_quiet_start_hour",
 "renotify_minutes",
 "updated_at",
 "waha_check_hours",
