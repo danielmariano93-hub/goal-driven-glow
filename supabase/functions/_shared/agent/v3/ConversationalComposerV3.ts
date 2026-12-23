@@ -347,6 +347,16 @@ function categoryGoalIn(evidence: unknown[]): any | null {
   return null;
 }
 
+/** Recarga do Ticket que já entrou para o próximo ciclo (resultado de get_benefit_status), se houver. */
+function benefitFundedIn(evidence: unknown[]): { amount: number } | null {
+  for (const item of evidence ?? []) {
+    const r = (item as any)?.engine === "get_benefit_status" ? item : (item as any)?.result;
+    const funded = (r as any)?.engine === "get_benefit_status" ? (r as any).next_cycle_funded : null;
+    if (funded && Number(funded.amount) > 0) return { amount: Number(funded.amount) };
+  }
+  return null;
+}
+
 /** Meta de guardar única que a execução respondeu (um só plano). */
 function singlePlanGoalName(evidence: unknown[]): string | null {
   for (const item of evidence ?? []) {
@@ -439,6 +449,14 @@ export function guardComposedReply(args: {
   if (goalName && input.kind !== "conversation" && input.kind !== "recovery"
     && foldText(input.deterministic_body).includes(foldText(goalName)) && !foldText(text).includes(foldText(goalName))) {
     push("goal_name_missing");
+  }
+  // Ticket com a recarga do próximo ciclo já recebida: a resposta precisa dizer que ela entrou e está guardada; sem
+  // isso, o saldo do ciclo parece ser tudo o que existe (rodada de 21/12: "a recarga do ticket do mês que vem já caiu?"
+  // voltou só com o saldo do ciclo). Sem o valor, vale o texto determinístico, que traz a linha da recarga.
+  const funded = benefitFundedIn(input.evidence ?? []);
+  if (funded && input.kind !== "conversation" && input.kind !== "recovery"
+    && !citedNumbers(text).some((n) => n.kind === "money" && matchesEvidence(n.value, [funded.amount]))) {
+    push("benefit_next_cycle_funded_missing");
   }
   // Meta de gasto com ritmo acima do que cabe por dia ou com estouro projetado: dizer que está
   // "dentro do limite" ou "no ritmo" inverte o fato (rodada de 16/12: R$ 48,51/dia contra R$ 8,26/dia).
