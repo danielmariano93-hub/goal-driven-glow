@@ -77,8 +77,12 @@ export function verifyExecutedFinancialScopes(
       const result = output as Record<string, unknown>;
       const reportedA = windowOf(result.period_a);
       const reportedB = windowOf(result.period_b);
-      if ((reportedA && !sameWindows([reportedA], [actualA]))
-        || (reportedB && !sameWindows([reportedB], [actualB]))) {
+      // O motor devolve a = período mais antigo e b = mais recente, mesmo quando a chamada veio na ordem
+      // inversa; o que precisa bater é o par de janelas, não a ordem.
+      const reportedMismatch = reportedA && reportedB
+        ? !sameWindows([reportedA, reportedB], [actualA, actualB])
+        : (reportedA && !sameWindows([reportedA], [actualA])) || (reportedB && !sameWindows([reportedB], [actualB]));
+      if (reportedMismatch) {
         violations.push({
           code: "comparison_result_window_mismatch",
           detail: "financial engine reported period differs from executed tool arguments",

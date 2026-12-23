@@ -1932,6 +1932,7 @@ import { projectGoal, simulatePace } from "../analytics/goals.ts";
 import { computeDailySpend } from "../analytics/timeseries.ts";
 import { computeCumulativeDailyAverage } from "../analytics/dailyAverage.ts";
 import { monthRange, shiftMonth, todaySP } from "../analytics/periods.ts";
+import { chronologicalComparisonPair } from "../analytics/multiPeriodResolver.ts";
 import {
   buildCompareArtifact, buildForecastArtifact, buildGoalArtifact,
   buildTimeseriesArtifact, buildCumulativeDailyAverageArtifact,
@@ -2121,8 +2122,12 @@ export async function compare_periods(ctx: ToolContext, args: {
   const today = todaySP();
   const cur = monthRange(today);
   const prev = monthRange(shiftMonth(today, -1));
-  const period_a = args?.period_a ?? { from: prev.from, to: prev.to };
-  const period_b = args?.period_b ?? { from: cur.from, to: today };
+  // a = base (mais antiga), b = alvo (mais recente), seja quem for que chamou: a IA às vezes escreve os
+  // períodos ao contrário e a resposta dizia "diminuíram de dezembro para novembro".
+  const [period_a, period_b] = chronologicalComparisonPair([
+    args?.period_a ?? { from: prev.from, to: prev.to },
+    args?.period_b ?? { from: cur.from, to: today },
+  ]);
   const metric = (args?.metric ?? "expense") as "expense" | "income";
   if (args?.group_by === "merchant") {
     // Estabelecimentos: motor de distribuição por estabelecimento, uma vez por período. Só gasto e no máximo
