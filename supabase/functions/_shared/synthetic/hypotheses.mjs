@@ -177,7 +177,7 @@ export function parseHypotheses(text) {
   try { const arr = JSON.parse(s.slice(a, b + 1)); return Array.isArray(arr) ? arr.filter((x) => x && typeof x === "object") : []; } catch { return []; }
 }
 
-const KEY_LEGEND = "exp:M1 = gasto do mês passado; inc:M1 = recebido no mês passado; net:M1 = sobra do mês passado; cat:M1:<Categoria> = gasto da categoria no mês passado; M2/M3 = meses anteriores; M0 = mês atual; mtd:exp = gasto do mês até hoje; same:exp = mesmos dias do mês anterior; l7:exp/p7:exp = últimos 7 dias / 7 anteriores; d15:exp:M1 = dia 1 a 15 do mês passado; sum3/avg3 = soma/média de M3 a M1; diff12:exp = diferença M1 x M2; top:M1/topval:M1 = maior categoria e valor; debt:total/debt:installments = dívidas; sgact:M1:<Cat> = gasto da meta de gasto; sgsav:M1 = economia com metas";
+const KEY_LEGEND = "exp:M1 = gasto do mês passado; inc:M1 = recebido no mês passado; net:M1 = sobra do mês passado; net:M0 = entradas menos gastos do mês atual até hoje (não é saldo nem o que dá para gastar); saldo:hoje = saldo da conta hoje, a resposta de 'quanto posso gastar até o fim do mês', 'sem ficar no vermelho' e 'quanto fica depois de pagar a fatura'; cat:M1:<Categoria> = gasto da categoria no mês passado; M2/M3 = meses anteriores; M0 = mês atual; mtd:exp = gasto do mês até hoje; same:exp = mesmos dias do mês anterior; l7:exp/p7:exp = últimos 7 dias / 7 anteriores; d15:exp:M1 = dia 1 a 15 do mês passado; sum3/avg3 = soma/média de M3 a M1; diff12:exp = diferença M1 x M2; top:M1/topval:M1 = maior categoria e valor; debt:total/debt:installments = dívidas; sgact:M1:<Cat> = gasto da meta de gasto; sgsav:M1 = economia com metas";
 
 /**
  * Pedido à IA. `signals`: { failures: [{id, area, why, turn}], tools: [{tool, real}], untested: [{tool, real}] };
