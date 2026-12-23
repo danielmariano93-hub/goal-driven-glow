@@ -13,6 +13,7 @@ import {
 import { detectCategory } from "./ConversationMemory.ts";
 import { parseAmountInWords } from "../amountWords.ts";
 import { resolveReadIntent } from "./IntentResolver.ts";
+import { fixWordTypos } from "../../text/wordTypos.ts";
 
 
 export type CapabilityName =
@@ -304,7 +305,8 @@ export function isAmountFirstEntry(text: string): boolean {
  * Antes não havia leitura e o modelo listou 2 de 5 hábitos pelo histórico (02/12/2026). Pedido de criar fica de fora.
  */
 export function isHabitListQuestion(normalized: string): boolean {
-  const t = normalized;
+  // "me lista os hábios": a palavra-chave com uma letra errada continua sendo "hábitos".
+  const t = fixWordTypos(normalized, ["habito", "habitos"]);
   if (!/\bhabitos?\b/.test(t)) return false;
   if (/\b(cria\w*|criar|cadastra(r)?\b|cadastre|registr\w+|anot\w+|quero (ter|criar|comecar)|comecar (um|o) habito|apag\w+|exclu\w+|remov\w+)\b/.test(t)) return false;
   return /\b(quais|quantos|lista\w*|mostr\w*|ver)\b[^?]{0,30}\bhabitos?\b/.test(t)

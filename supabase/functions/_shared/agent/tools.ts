@@ -722,7 +722,34 @@ export function extractMerchantFromText(text?: string | null): string | null {
     found.push(candidate);
   }
   // O último "em X" da frase costuma ser o estabelecimento ("gasto em 15/08 em adega").
-  return found.length ? found[found.length - 1] : null;
+  if (found.length) return found[found.length - 1];
+  return extractPurchaseObject(raw);
+}
+
+/**
+ * Sem "em/no/na X": o que foi comprado. "comprei um remédio por 27,50", "paguei a academia 90",
+ * "gastei 27,50 com remédio". Antes, sem a descrição vinda da IA, o rascunho falhava com "em quê foi?" mesmo
+ * com o item dito na frase.
+ */
+function extractPurchaseObject(raw: string): string | null {
+  const word = "[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’\\-]*";
+  const stop = "(?=\\s+(?:por|de|no|na|em|hoje|ontem|anteontem|agora|r\\$|\\d)|\\s*\\d|\\s*[.,;!?]|\\s*$)";
+  const patterns = [
+    // "gastei 27,50 com remédio", "paguei 40 com gasolina"
+    new RegExp(`\\b(?:gastei|paguei|comprei|torrei)\\b[^.?!]{0,30}?\\bcom\\s+(?:(?:o|a|os|as|um|uma)\\s+)?(${word}(?:\\s+${word}){0,2}?)${stop}`, "i"),
+    // "comprei um remédio por 27,50", "paguei a academia 90", "comprei pão 8 reais"
+    new RegExp(`\\b(?:comprei|paguei|pedi|assinei|renovei)\\s+(?:(?:o|a|os|as|um|uma|uns|umas|meu|minha|meus|minhas)\\s+)?(${word}(?:\\s+${word}){0,2}?)${stop}`, "i"),
+  ];
+  for (const rx of patterns) {
+    const m = rx.exec(raw);
+    const candidate = String(m?.[1] ?? "").trim();
+    if (!candidate) continue;
+    const norm = normalizeDesc(candidate);
+    if (!norm || /\d/.test(norm)) continue;
+    if (norm.split(/\s+/).every((w) => NON_MERCHANT_TERMS.has(w))) continue;
+    return candidate;
+  }
+  return null;
 }
 
 
