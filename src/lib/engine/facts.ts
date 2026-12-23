@@ -401,6 +401,18 @@ export function isConsumptionCategoryName(name?: string | null, slug?: string | 
   return !NON_CONSUMPTION_CATEGORY_RX.test(`${name ?? ""} ${slug ?? ""}`);
 }
 
+/**
+ * `income_classification.v1` — entrada por Pix/TED com categoria de RENDA conta como renda (promovida a
+ * `movement_kind = 'transaction'` pelo mesmo gatilho `trg_zz_promote_categorized_transfer`). Fora da renda: o que é
+ * fora do consumo e também estorno e resgate (entram no caixa, mas não são renda). Espelha
+ * `public.category_is_earned_income` (SQL); `income-classification-contract.test.ts` confere que os dois não divergem.
+ */
+export const NON_EARNED_INCOME_CATEGORY_SOURCE = "(aplica[cç]|investiment|poupan|d[ií]vida|empr[eé]stimo|financiament|divis[aã]o|reembols|fatura|transfer[eê]ncia|estorn|resgat)";
+const NON_EARNED_INCOME_CATEGORY_RX = new RegExp(NON_EARNED_INCOME_CATEGORY_SOURCE, "i");
+export function isEarnedIncomeCategoryName(name?: string | null, slug?: string | null): boolean {
+  return !NON_EARNED_INCOME_CATEGORY_RX.test(`${name ?? ""} ${slug ?? ""}`);
+}
+
 export function isExternalTransfer(t: Pick<TransactionRow, "movement_kind">): boolean {
   return EXTERNAL_TRANSFER_KINDS.has(String(t.movement_kind ?? ""));
 }

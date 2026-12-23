@@ -78,6 +78,12 @@ export const PERSONAS = [
   { id: "mes_no_vermelho", nome: "Júlio (no vermelho)", desc: "gasta mais do que ganha todo mês",
     income: [["Salário", "Salário", 5, 2800, 0]], fixed: [["Aluguel", "Moradia", 8, 1300, 0]],
     variable: [["Mercado", "Mercado", 6, 700, 0.2], ["Delivery", "Alimentação", 5, 90, 0.4], ["Roupas", "Vestuário", 25, 380, 0.6], ["Lazer", "Lazer", 15, 450, 0.5]], goals: [] },
+  // Salário que cai antes do dia previsto e chega pelo extrato como TED (caso real de 21/12: o de 27/12 caiu em 18/12,
+  // marcado como Salário). Precisa contar como renda e a previsão não pode esperar outro salário no dia previsto.
+  { id: "salario_antecipado", nome: "Paula (salário antecipado)", desc: "salário pago antes do dia, chegando por TED",
+    income: [], fixed: [["Aluguel", "Moradia", 10, 1500, 0], ["Internet", "Serviços", 12, 100, 0]],
+    variable: [["Mercado", "Mercado", 6, 500, 0.3], ["Uber", "Transporte", 5, 40, 0.5]],
+    early_salary: { amount: 6200 }, goals: [] },
   { id: "dono_de_pet", nome: "Sofia (tutora de pets)", desc: "gastos recorrentes com pets e saúde",
     income: [["Salário", "Salário", 5, 4500, 0]], fixed: [["Aluguel", "Moradia", 8, 1300, 0]],
     variable: [["Ração", "Pets", 10, 210, 0.2], ["Veterinário", "Pets", 18, 320, 0.8], ["Mercado", "Mercado", 6, 450, 0.3], ["Consulta", "Saúde", 22, 180, 0.7]], goals: [] },
@@ -94,6 +100,25 @@ const creditOn = (y, m0, day) => ymd(new Date(Date.UTC(y, m0, Math.min(day, new 
  * conta simples sobre essas linhas (não usa o motor do app): saldo do ciclo = leitura + recarga − gastos; o cartão
  * mostra isso mais a recarga antecipada.
  */
+/**
+ * Salário mensal no dia d (~6 dias depois de hoje, até 28): pago no dia nos meses anteriores e, no ciclo de agora,
+ * 3 dias atrás, antes do dia previsto, chegando como TED (`external_transfer_in`) já com a categoria Salário, como numa
+ * importação de extrato. O perfil diz renda mensal no dia d.
+ */
+export function buildEarlySalary(s, ref) {
+  const today = ymd(ref);
+  const day = Math.min(28, Number(addDaysIso(today, 6).slice(8, 10)));
+  const txs = [];
+  for (let off = MONTHS_BACK; off >= 0; off--) {
+    const m = monthAt(ref, off);
+    const due = creditOn(m.getUTCFullYear(), m.getUTCMonth(), day);
+    if (due <= today) txs.push({ date: due, type: "income", amount: s.amount, category: "Salário", description: "Salário", account: "Conta corrente", status: "confirmed" });
+  }
+  const paid = addDaysIso(today, -3);
+  txs.push({ date: paid, type: "income", amount: s.amount, category: "Salário", description: "TED Salário EMPRESA SA", account: "Conta corrente", status: "confirmed", movement_kind: "external_transfer_in" });
+  return { txs, income_settings: { approximate_monthly_income: s.amount, income_frequency: "mensal", income_day: day }, paid };
+}
+
 export function buildBenefit(b, ref) {
   const today = ymd(ref);
   const creditDay = Math.min(28, Number(addDaysIso(today, 6).slice(8, 10)));
@@ -142,6 +167,8 @@ export function buildSpec(persona, ref = new Date()) {
     }
   }
   for (const [d, c, day, base] of persona.extra ?? []) add(d, c, c === "Salário" ? "income" : "expense", day, base, 0, 1);
+  const early = persona.early_salary ? buildEarlySalary(persona.early_salary, ref) : null;
+  if (early) txs.push(...early.txs);
   txs.sort((a, b) => a.date.localeCompare(b.date) || a.description.localeCompare(b.description));
   return {
     display_name: persona.nome,
@@ -155,6 +182,7 @@ export function buildSpec(persona, ref = new Date()) {
     spending_goals: (persona.spending_goals ?? []).map((g) => ({ ...g, start_date: ymd(monthAt(ref, 2)) })),
     investments: persona.investments ?? [],
     ...(persona.benefit ? { benefit: buildBenefit(persona.benefit, ref) } : {}),
+    ...(early ? { income_settings: early.income_settings, early_salary_on: early.paid } : {}),
   };
 }
 
@@ -226,6 +254,11 @@ export function buildTruth(spec, ref = new Date()) {
     }
     t["sgsav:M1"] = round2(sav);
     t["sgmet:M1"] = spec.spending_goals.filter((g) => (t[`cat:M1:${g.category}`] ?? 0) <= g.limit).length;
+  }
+  // Salário antecipado: o valor do salário que já caiu neste ciclo (antes do dia previsto).
+  if (spec.early_salary_on) {
+    const s = spec.transactions.find((x) => x.date === spec.early_salary_on && x.category === "Salário");
+    if (s && spec.early_salary_on.slice(0, 7) === monthKey(monthAt(ref, 0))) t["sal:early"] = s.amount;
   }
   // Ticket Alimentação: saldo do ciclo (sem a recarga antecipada), o que o cartão mostra e a recarga guardada.
   if (spec.benefit) {

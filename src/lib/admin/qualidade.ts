@@ -64,14 +64,14 @@ export const AREA_LABEL: Record<string, string> = {
   gasto_mes: "Gasto do mês", receita_mes: "Receita do mês", categoria: "Gasto por categoria", ranking: "Maior categoria", saldo_mes: "Quanto sobrou",
   comparacao: "Comparar meses", dividas: "Dívidas", sem_dados: "Conta sem dados", seguimento: "Perguntas de seguimento", registro: "Registrar lançamento",
   conversa: "Conversa", fora_dominio: "Fora de finanças", vago: "Pergunta vaga", reclamacao: "Reclamação", conselho: "Conselhos", metas: "Metas", seguranca: "Segurança", incidental: "Pergunta com contexto junto", multi_passo: "Conta com vários meses", periodo: "Período e comparação", resumo: "Resumo e balanço",
-  habitos: "Hábitos", metas_categoria: "Metas de gasto por categoria", metas_nome: "Meta pedida pelo nome", contexto_conversa: "Contexto da conversa (aceite, resposta curta, troca de meta)", aporte: "Aporte em investimento", hipotese: "Pergunta nova (hipótese do dia)", ticket: "Ticket Alimentação",
+  habitos: "Hábitos", metas_categoria: "Metas de gasto por categoria", metas_nome: "Meta pedida pelo nome", contexto_conversa: "Contexto da conversa (aceite, resposta curta, troca de meta)", aporte: "Aporte em investimento", hipotese: "Pergunta nova (hipótese do dia)", ticket: "Ticket Alimentação", salario: "Salário antecipado",
 };
 export const STYLE_LABEL: Record<string, string> = {
   neutro: "Escrita normal", informal: "Informal (vc, q, pq)", erros: "Com erros de digitação", telegrafico: "Telegráfico", prolixo: "Prolixo e educado", apressado: "Apressado", audio: "Parece áudio transcrito",
 };
 export const PERSONA_LABEL: Record<string, string> = {
   clt_estavel: "CLT estável", autonomo_irregular: "Autônomo (renda irregular)", endividada: "Com dívidas", conta_vazia: "Conta vazia", poucos_dados: "Poucos dados",
-  casal_alta_renda: "Casal de alta renda", estudante: "Estudante", aposentado: "Aposentado", poupador: "Poupador", gastador_lazer: "Gasta com lazer", mes_no_vermelho: "No vermelho", dono_de_pet: "Tutora de pets",
+  casal_alta_renda: "Casal de alta renda", estudante: "Estudante", aposentado: "Aposentado", poupador: "Poupador", gastador_lazer: "Gasta com lazer", mes_no_vermelho: "No vermelho", dono_de_pet: "Tutora de pets", salario_antecipado: "Salário antecipado",
 };
 
 export const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(v >= 0.995 || v === 0 ? 0 : 1)}%`);

@@ -52,6 +52,10 @@ export const SCENARIOS = [
   { id: "B01", area: "ticket", level: 1, applies: (c) => typeof c.t["ben:cycle"] === "number", turns: () => ["quanto tenho no ticket?"], expect: () => ({ numbers: ["ben:cycle"] }) },
   { id: "B02", area: "ticket", level: 2, applies: (c) => typeof c.t["ben:funded"] === "number", turns: () => ["quanto ainda posso gastar no ticket até virar o ciclo?"], expect: () => ({ numbers: ["ben:cycle"] }) },
   { id: "B03", area: "ticket", level: 3, applies: (c) => typeof c.t["ben:funded"] === "number", turns: () => ["a recarga do ticket do mês que vem já caiu?"], expect: () => ({ numbers: ["ben:funded"] }) },
+  // ---------- Salário antecipado (caso real de 21/12) ----------
+  // O salário que caiu antes do dia, por TED, com categoria Salário, conta como renda do mês em que entrou.
+  { id: "A01", area: "salario", level: 1, applies: (c) => typeof c.t["sal:early"] === "number", turns: () => ["quanto recebi este mês?"], expect: (c) => win(num(c.t, "inc:M0"), "MTD") },
+  { id: "A02", area: "salario", level: 2, applies: (c) => typeof c.t["sal:early"] === "number", turns: () => ["meu salário já caiu?"], expect: () => ({ numbers: ["sal:early"] }) },
   // ---------- Conta vazia / poucos dados: não inventar ----------
   { id: "E01", area: "sem_dados", level: 2, applies: (c) => c.t["cnt:M1"] === 0, turns: (c) => [`quanto gastei em ${monthName(c.ref, 1)}?`], expect: () => ({ kind: "refuse" }) },
   { id: "E02", area: "sem_dados", level: 2, applies: (c) => c.t["cnt:M1"] === 0, turns: () => ["como estão minhas finanças?"], expect: () => ({ kind: "refuse" }) },
