@@ -109,6 +109,34 @@ function formatFinancialSources(result: any): string | null {
   return lines.join("\n");
 }
 
+/** "Quanto posso gastar até o fim do mês?": o valor que sobra e a conta que leva a ele (tudo vem do resultado). */
+function formatSpendable(result: any): string | null {
+  if (!result || result.engine !== "get_spendable_until_month_end") return null;
+  const free = Number(result.spendable);
+  if (!Number.isFinite(free)) return null;
+  const end = dm(String(result.month_end));
+  const lines: string[] = free >= 0
+    ? [`Até ${end}, sobram *${BRL.format(free)}* para gastar, depois das contas que ainda vencem neste mês.`]
+    : [`As contas que ainda vencem até ${end} passam do que você tem: faltam *${BRL.format(Math.abs(free))}*.`];
+  const c = result.composition ?? {};
+  if (result.components_match) {
+    lines.push("", "A conta:");
+    lines.push(`• Saldo hoje: ${BRL.format(Number(c.available_today))}`);
+    if (Number(c.confirmed_income) > 0) lines.push(`• + Entradas confirmadas: ${BRL.format(Number(c.confirmed_income))}`);
+    if (Number(c.estimated_income) > 0) lines.push(`• + Renda esperada (estimativa): ${BRL.format(Number(c.estimated_income))}`);
+    if (Number(c.known_commitments) > 0) lines.push(`• − Contas que ainda vencem: ${BRL.format(Number(c.known_commitments))}`);
+    if (Number(c.card_due_this_month) > 0) lines.push(`• − Fatura deste mês: ${BRL.format(Number(c.card_due_this_month))}`);
+  }
+  const big = Array.isArray(result.largest_commitments) ? result.largest_commitments.slice(0, 3) : [];
+  if (big.length) {
+    lines.push("", `Maiores contas até ${end}: ${big.map((i: any) => `${i.name} ${BRL.format(Number(i.amount))} (${dm(i.date)})`).join("; ")}.`);
+  }
+  if (free > 0 && Number(result.days_left) > 1) {
+    lines.push("", `Dá cerca de *${BRL.format(Number(result.per_day))} por dia* nos ${Number(result.days_left)} dias que faltam.`);
+  }
+  return lines.join("\n");
+}
+
 function formatCashProjection(result: any): string | null {
   const available = Number(result?.available_today);
   if (!Number.isFinite(available) || !Array.isArray(result?.days)) return null;
@@ -255,6 +283,7 @@ const FORMATTERS: Record<string, (result: any) => string | null> = {
   get_debt_status: formatDebtStatus,
   forecast_month_close: formatForecastMonthClose,
   explain_cash_projection: formatCashProjection,
+  get_spendable_until_month_end: formatSpendable,
   list_financial_sources: formatFinancialSources,
   get_benefit_status: formatBenefitStatus,
   get_card_invoice: formatCardInvoice,

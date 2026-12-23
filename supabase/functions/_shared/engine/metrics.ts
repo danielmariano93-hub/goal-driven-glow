@@ -135,6 +135,8 @@ export interface AgentFinancialSnapshot {
   estimated_income_events: Array<{ date: string; amount: number; label: string; source: string; confidence: string }>;
   known_future_commitments: number;
   projected_month_end_available: number;
+  /** Livre após compromissos conhecidos: o mesmo número da tela inicial (saldo + entradas previstas − contas e fatura do mês). */
+  free_after_known_commitments: number;
   net_worth: number;
   net_worth_composition: {
     cash: number;
@@ -439,6 +441,7 @@ export async function computeAgentSnapshot(
     estimated_income_events: snap.projection.estimatedIncomeEvents,
     known_future_commitments: snap.knownFutureCommitments,
     projected_month_end_available: snap.projectedMonthEndAvailable,
+    free_after_known_commitments: snap.projection.freeAfterKnownCommitments,
     net_worth: snap.netWorth?.net ?? 0,
     net_worth_composition: {
       cash: round2(snap.netWorth?.cash ?? 0),

@@ -104,6 +104,8 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
   { key: "habits.list", label: "Hábitos", domain: "goals", tool: "list_habits", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "listar os hábitos que você cadastrou" },
   { key: "cards.invoice", label: "Fatura do cartão", domain: "cards", tool: "get_card_invoice", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "mostrar o valor da fatura de um mês" },
 
+  { key: "analysis.spendable", label: "Quanto sobra até o fim do mês", domain: "analysis", tool: "get_spendable_until_month_end", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "mostrar quanto sobra para gastar até o fim do mês, depois das contas que ainda vencem" },
+
   // --- Ticket Alimentação (benefício separado) ---
   { key: "benefit.status", label: "Ticket Alimentação", domain: "ledger", tool: "get_benefit_status", writes: false, risk: "read_only", surfaces: ["app", "whatsapp"], says: "mostrar o saldo do Ticket Alimentação e quando ele acaba" },
 

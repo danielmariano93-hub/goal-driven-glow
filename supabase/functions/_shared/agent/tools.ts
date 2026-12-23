@@ -2730,6 +2730,62 @@ export async function explain_cash_projection(ctx: ToolContext): Promise<ToolRes
 const CASH_PROJECTION_DAYS = 30;
 
 /**
+ * `get_spendable_until_month_end` — "quanto posso gastar até o fim do mês?", "quanto sobra até o fim do mês?".
+ * É o mesmo número da tela inicial ("Livre após compromissos conhecidos"): saldo de hoje + entradas previstas
+ * até o fim do mês − contas que ainda vencem no mês − fatura do mês. Não desconta o gasto do dia a dia (é o que
+ * a pessoa ainda pode gastar), e o Ticket Alimentação fica de fora, porque é um benefício separado das contas.
+ */
+export async function get_spendable_until_month_end(ctx: ToolContext): Promise<ToolResult> {
+  try {
+    const snap = await computeAgentSnapshot(ctx.sb, ctx.user_id);
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const num = (v: unknown) => r2(Number(v) || 0);
+    const composition = {
+      available_today: num(snap.available_today),
+      confirmed_income: num(snap.confirmed_future_income),
+      estimated_income: num(snap.estimated_fixed_income),
+      known_commitments: num(snap.known_future_commitments),
+      card_due_this_month: num(snap.card_due_this_month),
+    };
+    const fromParts = r2(composition.available_today + composition.confirmed_income + composition.estimated_income
+      - composition.known_commitments - composition.card_due_this_month);
+    const free = Number.isFinite(Number(snap.free_after_known_commitments)) ? num(snap.free_after_known_commitments) : fromParts;
+    const monthEnd = String(snap.month_end);
+    const today = String(snap.today);
+    const commitments = (snap.commitment_agenda?.pending_items ?? [])
+      .filter((i) => i.type === "expense" && String(i.date) >= today && String(i.date) <= monthEnd)
+      .sort((a, b) => Number(b.amount) - Number(a.amount))
+      .slice(0, 5)
+      .map((i) => ({ name: String(i.name ?? "Compromisso"), date: String(i.date).slice(0, 10), amount: num(i.amount), estimated: !!i.estimated }));
+    const daysLeft = Math.max(1, Math.round((Date.parse(`${monthEnd}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000) + 1);
+    return {
+      ok: true,
+      result: {
+        engine: "get_spendable_until_month_end",
+        as_of: today,
+        month_end: monthEnd,
+        spendable: free,
+        point: free,
+        // A conta mostrada só bate quando as partes somam o total; se não, o texto dá só o total.
+        components_match: Math.abs(fromParts - free) < 0.02,
+        composition,
+        days_left: daysLeft,
+        per_day: free > 0 ? r2(free / daysLeft) : 0,
+        has_estimates: composition.estimated_income > 0 || commitments.some((c) => c.estimated) || !!snap.card_due_estimated,
+        largest_commitments: commitments,
+        provenance: makeProvenance({
+          from: today, to: monthEnd, row_count: Number(snap.source_transaction_count) || 0,
+          formula_version: snap.formula_version,
+          confidence: composition.estimated_income > 0 ? "medium" : "high",
+        }),
+      },
+    };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/**
  * `list_financial_sources` — "quais cartões eu tenho?", "quais contas eu tenho?": o cadastro ativo,
  * sem saldos (o saldo vem do snapshot). Resultado em objeto para o plano executado declarar o que rodou.
  */
@@ -4253,6 +4309,12 @@ export const AGENT_TOOLS: ToolSpec[] = [
     description: "Fatura do cartão de UMA competência (mês), oficial ou reconstruída: 'quanto vem na fatura de novembro', 'quanto é a fatura do Nubank'. Não é gasto total do mês.",
     parameters: { type: "object", properties: { month: { type: "string", description: "YYYY-MM" }, card: { type: "string" } }, additionalProperties: false },
     execute: get_card_invoice,
+  },
+  {
+    name: "get_spendable_until_month_end",
+    description: "Quanto a pessoa ainda pode gastar até o fim do mês: saldo de hoje + entradas previstas − contas que ainda vencem no mês − fatura do mês (o mesmo número da tela inicial). Use para 'quanto posso gastar até o fim do mês', 'quanto sobra até o fim do mês', 'quanto consigo gastar sem ficar no vermelho'. Não é a previsão de gasto (forecast_month_close) nem o saldo de hoje.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    execute: get_spendable_until_month_end,
   },
   {
     name: "get_benefit_status",

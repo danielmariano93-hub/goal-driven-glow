@@ -12,6 +12,7 @@ export const FINANCIAL_METRICS = [
   "financial_health",
   "benefit_balance",
   "card_invoice",
+  "spendable_amount",
   "transaction_list",
 ] as const;
 export type FinancialMetric = typeof FINANCIAL_METRICS[number];

@@ -363,6 +363,13 @@ function mapQuery(q: FinancialQuery, ir: FinancialQueryIR): Mapping | null {
     return { tool: "list_financial_sources", capability: "financial_snapshot", execution: "deterministic", args: {} };
   }
 
+  // "Quanto posso gastar até o fim do mês?", "quanto sobra até o fim do mês?": o mesmo número da tela inicial
+  // ("livre após compromissos conhecidos"), com a conta que o compõe.
+  if (q.metric === "spendable_amount" && !q.filters.length && !q.group_by.length
+    && ["value", "sum", "forecast"].includes(q.operation)) {
+    return { tool: "get_spendable_until_month_end", capability: "financial_snapshot", execution: "deterministic", args: {} };
+  }
+
   // "Por que o caixa fica negativo?", "quais lançamentos futuros pesam?": projeção de
   // caixa dia a dia, a mesma conta do alerta proativo.
   if (q.metric === "balance" && q.operation === "forecast" && !q.filters.length && !q.group_by.length) {
@@ -498,6 +505,7 @@ export const EXECUTABLE_ONTOLOGY: string[] = [
   "future_installments + value|sum com filtro merchant (parcelas que faltam num estabelecimento)",
   "transaction_list + value|sum (lançamentos do período, filtros opcionais: category, merchant)",
   "card_invoice + value|sum (fatura do cartão de um mês, com cartão opcional)",
+  "spendable_amount + value|sum|forecast (quanto posso gastar / quanto sobra até o fim do mês: saldo + entradas previstas − contas e fatura do mês)",
   "benefit_balance + value|sum (Ticket Alimentação: saldo do benefício, quando acaba, quanto posso gastar por dia)",
 ];
 

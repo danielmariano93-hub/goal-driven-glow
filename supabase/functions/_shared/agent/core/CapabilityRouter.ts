@@ -92,7 +92,7 @@ const GROUPS = {
     "get_next_best_action", "get_change_commitment_status",
     "compare_financial_metric", "assess_financial_performance", "assess_financial_health",
     "get_net_worth", "list_investments", "get_future_installments", "get_commitments_agenda",
-    "explain_cash_projection", "list_financial_sources", "get_benefit_status", "get_card_invoice", "list_period_transactions",
+    "explain_cash_projection", "get_spendable_until_month_end", "list_financial_sources", "get_benefit_status", "get_card_invoice", "list_period_transactions",
     "get_goal_month_result", "list_habits",
   ],
   // Motores determinísticos que respondem "para onde meu dinheiro vai".
@@ -124,7 +124,7 @@ const GROUPS = {
     "get_daily_insights", "run_before_spending", "get_weekday_spending_pattern", "analyze_spending",
     "get_debt_status", "analyze_merchants", "find_savings_opportunities",
     "get_net_worth", "list_investments", "get_future_installments",
-    "list_recurring_rules", "get_commitments_agenda", "explain_cash_projection", "list_financial_sources", "get_benefit_status", "get_card_invoice", "list_period_transactions",
+    "list_recurring_rules", "get_commitments_agenda", "explain_cash_projection", "get_spendable_until_month_end", "list_financial_sources", "get_benefit_status", "get_card_invoice", "list_period_transactions",
     "get_goal_month_result", "list_habits",
   ],
   // Núcleo de análise: cobre comparação, tendência, fechamento e explicação.
