@@ -100,7 +100,9 @@ export function OpsAlertsPanel() {
             <option value={60}>A cada 1 hora</option>
             <option value={120}>A cada 2 horas</option>
             <option value={360}>A cada 6 horas</option>
+            <option value={1440}>1 vez por dia</option>
           </select>
+          <span className="mt-1 block text-muted-foreground">A repetição nunca sai entre 22h e 8h. Alerta novo chega na hora, a qualquer hora.</span>
         </label>
         {dirty ? (
           <div className="flex justify-end gap-2">
