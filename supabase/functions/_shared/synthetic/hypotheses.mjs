@@ -106,6 +106,15 @@ export function validateHypothesis(h, ref) {
     const asked = (Array.isArray(e.keys) ? e.keys : []).map(String);
     if (!asked.length || !asked.every((k) => keys.includes(k))) return { ok: false, why: "chave do gabarito inexistente ou zerada" };
     if (asked.length > MAX_KEYS) return { ok: false, why: "mais de 2 valores; para total de vários meses use a chave de soma" };
+    // O mês da chave tem de ser o mês da pergunta: "gastei em Pets no {M1}" não pode ter gabarito cat:M0:Pets (mês atual).
+    const said = turns.join(" ");
+    const named = new Set([...said.matchAll(/\{M([1-6])\}/g)].map((m) => Number(m[1])));
+    if (/m[eê]s passado|m[eê]s anterior/i.test(said)) named.add(1);
+    const current = /(esse|este|neste|nesse) m[eê]s|m[eê]s atual|at[eé] hoje|at[eé] agora/i.test(said);
+    if (named.size) {
+      const off = asked.map((k) => k.match(/:M(\d)(?::|$)/)).filter(Boolean).map((m) => Number(m[1]));
+      if (off.some((n) => (n === 0 ? !current : !named.has(n)))) return { ok: false, why: "mês da chave diferente do mês da pergunta" };
+    }
     expect = { kind: "numbers", keys: asked };
   } else if (kind === "contains") {
     const text = pick(e.names), forbid = pick(e.forbid);

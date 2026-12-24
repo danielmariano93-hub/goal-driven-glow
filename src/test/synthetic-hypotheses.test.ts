@@ -35,6 +35,14 @@ describe("hipóteses do dia: a IA propõe, a régua vem dos dados da persona", (
     // A mesma pergunta de futuro entra exigindo resposta de verdade.
     expect(validateHypothesis({ persona_id: "mes_no_vermelho", turns: ["Quanto eu posso gastar até o fim do mês?"], expect: { kind: "answers" } }, ref)).toMatchObject({ ok: true });
   });
+  it("o mês da chave é o mês da pergunta (Pets no {M1} com gabarito do mês atual, rodada de 24/12)", () => {
+    const turns = ["Quanto eu gastei em Pets no {M1}?", "E quanto eu recebi em salário esse mês?", "volta ao que eu perguntei antes"];
+    expect(validateHypothesis({ persona_id: "dono_de_pet", turns: ["Quanto eu gastei em Pets no {M1}?"], expect: { kind: "numbers", keys: ["cat:M0:Pets"] } }, ref))
+      .toMatchObject({ ok: false, why: expect.stringContaining("mês da chave") });
+    expect(validateHypothesis({ persona_id: "dono_de_pet", turns, expect: { kind: "numbers", keys: ["cat:M1:Pets"] } }, ref)).toMatchObject({ ok: true });
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["quanto gastei até agora comparado ao total de {M1}?"], expect: { kind: "numbers", keys: ["mtd:exp", "exp:M1"] } }, ref)).toMatchObject({ ok: true });
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["quanto gastei no mês passado?"], expect: { kind: "numbers", keys: ["exp:M2"] } }, ref)).toMatchObject({ ok: false });
+  });
   it("no máximo 2 valores por pergunta, e a IA não se declara falha real", () => {
     expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["quanto gastei nos últimos três meses em Mercado?"], expect: { kind: "numbers", keys: ["cat:M1:Mercado", "cat:M2:Mercado", "cat:M3:Mercado"] } }, ref))
       .toMatchObject({ ok: false, why: expect.stringContaining("2 valores") });
