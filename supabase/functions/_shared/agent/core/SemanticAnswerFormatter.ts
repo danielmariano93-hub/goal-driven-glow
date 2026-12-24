@@ -15,7 +15,35 @@ import { formatGoalMonthResult, formatHabits } from "./HabitGoalAnswers.ts";
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
+const PAYOFF_REASON: Record<string, (item: any) => string> = {
+  atraso: (item) => `tem parcela em atraso${item.days_overdue ? ` há ${item.days_overdue} dia(s)` : ""}${Number(item.overdue_amount) > 0 ? ` (${BRL.format(Number(item.overdue_amount))})` : ""}, e atraso cobra multa e juros todo dia`,
+  juros: (item) => `tem os juros mais caros (${String(item.monthly_rate_pct).replace(".", ",")}% ao mês)`,
+  tipo_caro: () => "é de um tipo de crédito caro, como rotativo ou cheque especial",
+  menor_saldo: () => "é a de menor saldo, então some mais rápido e libera essa parcela",
+};
+
+/** "Qual dívida eu pago primeiro?": a ordem do motor, com o motivo de cada posição. */
+function formatDebtPayoffOrder(order: any): string | null {
+  const items = Array.isArray(order?.items) ? order.items : [];
+  if (!items.length) return "Você não tem dívidas ativas registradas.";
+  const first = items[0];
+  const reason = (item: any) => (PAYOFF_REASON[item.basis] ?? PAYOFF_REASON.menor_saldo)(item);
+  if (items.length === 1) return `Você tem uma dívida ativa: *${first.name}*, com saldo de ${BRL.format(Number(first.outstanding_balance))}. Ela ${reason(first)}.`;
+  const lines = [`Comece por *${first.name}*: ela ${reason(first)}.`, ""];
+  for (const item of items.slice(0, 6)) {
+    lines.push(`${item.position}. ${item.name}: ${BRL.format(Number(item.outstanding_balance))}`);
+  }
+  const missing = Array.isArray(order?.missing_rate) ? order.missing_rate : [];
+  if (missing.length) {
+    lines.push("", missing.length === items.length
+      ? "Não tenho a taxa de juros de nenhuma delas. Se você me disser, eu confiro se a ordem muda."
+      : `Não tenho a taxa de juros de ${missing.join(", ")}. Se você me disser, eu confiro se a ordem muda.`);
+  }
+  return lines.join("\n");
+}
+
 function formatDebtStatus(result: any): string | null {
+  if (result?.payoff_order) return formatDebtPayoffOrder(result.payoff_order);
   const facts = result?.facts ?? null;
   const rows = Array.isArray(result?.breakdown) ? result.breakdown : [];
   if (!facts) return null;

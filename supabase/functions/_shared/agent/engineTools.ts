@@ -46,6 +46,22 @@ function datePt(value: unknown): string {
 }
 
 /**
+ * "Quanto pago de parcela por mês?": soma das parcelas das dívidas ativas, calculada aqui e
+ * entregue como fato (a resposta nunca soma sozinha).
+ */
+function withMonthlyInstallmentsTotal<T extends { ok: boolean; result?: unknown }>(execution: T): T {
+  const result = execution.result as any;
+  const rows = Array.isArray(result?.breakdown) ? result.breakdown : [];
+  const monthly = Math.round(rows
+    .filter((row: any) => row?.situation !== "quitada")
+    .reduce((sum: number, row: any) => sum + Number(row?.installment_amount ?? 0), 0) * 100) / 100;
+  if (monthly > 0 && result?.facts) {
+    return { ...execution, ok: true, result: { ...result, facts: { ...result.facts, monthly_installments_total: monthly } } };
+  }
+  return execution;
+}
+
+/**
  * `get_debt_status` continua calculando tudo no motor canônico. Esta fachada
  * apenas reduz o envelope JÁ calculado quando o Grounding Engine provou que
  * "essa dívida" aponta para uma única dívida. Assim uma referência singular
@@ -53,25 +69,31 @@ function datePt(value: unknown): string {
  */
 export async function get_debt_status(
   ctx: Parameters<typeof legacy.get_debt_status>[0],
-  args: Parameters<typeof legacy.get_debt_status>[1] & { debt_name?: string },
+  args: Parameters<typeof legacy.get_debt_status>[1] & { debt_name?: string; debt_names?: string[] },
 ): Promise<Awaited<ReturnType<typeof legacy.get_debt_status>>> {
   const execution = await legacy.get_debt_status(ctx, args);
   if (!execution.ok) return execution;
 
-  const wanted = normalizeEntity(args?.debt_name);
-  if (!wanted) {
-    // "Quanto pago de parcela por mês?": soma das parcelas das dívidas ativas, calculada aqui e
-    // entregue como fato (a resposta nunca soma sozinha).
+  // "e quanto deu ela?" depois do total de todas as dívidas: a referência é o
+  // conjunto que a pessoa viu. Só vale se o conjunto ainda é exatamente o das
+  // dívidas ativas; se mudou (uma foi quitada), pede para dizer qual.
+  const wantedSet = Array.isArray(args?.debt_names) ? args.debt_names.map(normalizeEntity).filter(Boolean) : [];
+  if (wantedSet.length > 1) {
     const result = execution.result as any;
-    const rows = Array.isArray(result?.breakdown) ? result.breakdown : [];
-    const monthly = Math.round(rows
-      .filter((row: any) => row?.situation !== "quitada")
-      .reduce((sum: number, row: any) => sum + Number(row?.installment_amount ?? 0), 0) * 100) / 100;
-    if (monthly > 0 && result?.facts) {
-      return { ok: true, result: { ...result, facts: { ...result.facts, monthly_installments_total: monthly } } } as any;
-    }
-    return execution;
+    const active = (Array.isArray(result?.breakdown) ? result.breakdown : [])
+      .filter((row: any) => row?.situation !== "quitada");
+    const activeNames = active.map((row: any) => normalizeEntity(row?.name));
+    const same = activeNames.length === wantedSet.length && wantedSet.every((name: string) => activeNames.includes(name));
+    if (!same) return { ok: false, error: "debt_reference_ambiguous" } as any;
+    const all = withMonthlyInstallmentsTotal(execution) as any;
+    return {
+      ...all,
+      result: { ...all.result, applied_reference_scope: { target: "debt", entity_labels: [...args.debt_names!] } },
+    };
   }
+
+  const wanted = normalizeEntity(args?.debt_name);
+  if (!wanted) return withMonthlyInstallmentsTotal(execution);
 
   const result = execution.result as any;
   const items = Array.isArray(result?.breakdown) ? result.breakdown : [];

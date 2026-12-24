@@ -16,6 +16,7 @@ import { detectAnomalies } from "../finance-core/anomalies.ts";
 import { computeSavingsOpportunities } from "../finance-core/savingsOpportunities.ts";
 import { computeFinancialEvolution } from "../finance-core/financialEvolution.ts";
 import { computeDebtStatus } from "../finance-core/debtStatus.ts";
+import { computeDebtPayoffOrder } from "../finance-core/debtPayoffOrder.ts";
 import { computeLongitudinal } from "../finance-core/longitudinal.ts";
 import { computeWealthOpportunity } from "../finance-core/wealthOpportunity.ts";
 import { computeAgentSnapshot } from "../engine/metrics.ts";
@@ -441,7 +442,7 @@ export function discover_recurring(ctx: EngineToolContext, args: { days?: number
 
 async function loadDebts(ctx: EngineToolContext) {
   const { data } = await ctx.sb.from("debts")
-    .select("id,name,creditor,outstanding_balance,original_amount,installment_amount,due_day,status,installments_total,installments_paid,first_due_date,start_date,accounting_method,next_installment_index,next_installment_due,next_installment_amount")
+    .select("id,name,creditor,outstanding_balance,original_amount,installment_amount,due_day,status,installments_total,installments_paid,first_due_date,start_date,accounting_method,next_installment_index,next_installment_due,next_installment_amount,interest_rate_pct,interest_rate_period,kind")
     .eq("user_id", ctx.user_id);
   return (data ?? []).map((d: any) => ({
     ...d,
@@ -727,7 +728,7 @@ export function analyze_financial_evolution(ctx: EngineToolContext, _args: Recor
 
 // ------------------------------------------------------------------ debts
 
-export function get_debt_status(ctx: EngineToolContext, args: { due_soon_days?: number }): Promise<EngineToolResult> {
+export function get_debt_status(ctx: EngineToolContext, args: { due_soon_days?: number; order?: "payoff" }): Promise<EngineToolResult> {
   return guard(async () => {
     const today = todaySaoPaulo();
     const debts = await loadDebts(ctx);
@@ -741,6 +742,23 @@ export function get_debt_status(ctx: EngineToolContext, args: { due_soon_days?: 
       dueSoonDays: Math.max(1, Math.min(15, Number(args?.due_soon_days ?? 5))),
     });
     const f = env.facts;
+    if (args?.order === "payoff") {
+      // "Qual dívida eu pago primeiro?": a ordem sai do motor, com o critério de cada posição.
+      const byId = new Map((debts as any[]).map((d) => [String(d.id), d]));
+      const payoff = computeDebtPayoffOrder(env.breakdown.map((item) => {
+        const raw = byId.get(String(item.debt_id)) ?? {};
+        const rate = raw.interest_rate_pct == null ? null : Number(raw.interest_rate_pct);
+        const period = raw.interest_rate_period === "mes" || raw.interest_rate_period === "ano" ? raw.interest_rate_period : null;
+        return {
+          name: item.name, situation: item.situation, outstanding_balance: item.outstanding_balance,
+          installment_amount: item.installment_amount, overdue_amount: item.overdue_amount, days_overdue: item.days_overdue,
+          interest_rate_pct: rate, interest_rate_period: period, kind: raw.kind ?? null,
+        };
+      }));
+      const first = payoff.items[0];
+      const headline = first ? `Comece por ${first.name}.` : "Você não tem dívidas ativas registradas.";
+      return withAnswerFormat({ ...env, payoff_order: payoff } as any, headline);
+    }
     let headline: string;
     if (f.overdue_count > 0) {
       const w = f.worst!;
