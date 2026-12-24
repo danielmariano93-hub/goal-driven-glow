@@ -227,6 +227,10 @@ export function buildTruth(spec, ref = new Date()) {
       if (m && typeof t[`cat:M2:${m[1]}`] === "number") t[`catsum12:${m[1]}`] = round2(t[key] + t[`cat:M2:${m[1]}`]);
     }
   }
+  // Saldo da conta hoje: tudo que entrou menos tudo que saiu (saldo inicial 0, nada no futuro). As personas não têm conta
+  // agendada nem fatura em aberto, então é também o "Livre após compromissos" da tela inicial, que o Nino usa para
+  // "quanto posso gastar até o fim do mês" e "quanto fica depois de pagar a fatura" (PR 603).
+  t["saldo:hoje"] = round2(spec.transactions.filter((x) => x.status === "confirmed").reduce((a, x) => a + (x.type === "income" ? x.amount : -x.amount), 0));
   // Janelas por dia (perguntas de período): mês até hoje, os mesmos dias do mês anterior, 7 dias contra os 7 anteriores,
   // dia 1 a 15 do mês anterior. Só despesas confirmadas; as datas vêm da própria lista semeada.
   {
