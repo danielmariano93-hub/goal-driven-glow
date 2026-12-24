@@ -153,6 +153,9 @@ export function applyGroundedReferenceScope(
   if (grounded.target === "debt" && tool === "get_debt_status" && grounded.entity_labels.length === 1) {
     return { ...args, debt_name: grounded.entity_labels[0] };
   }
+  if (grounded.target === "debt" && tool === "get_debt_status" && grounded.entity_labels.length > 1) {
+    return { ...args, debt_names: [...grounded.entity_labels] };
+  }
   return args;
 }
 

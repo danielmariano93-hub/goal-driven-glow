@@ -55,6 +55,7 @@ export const FINANCE_CORE_MODULES = [
   "civilDate",
   "commitmentAgenda",
   "debtStatus",
+  "debtPayoffOrder",
   "categoryProjection",
   "donationGoal",
   "metrics",
