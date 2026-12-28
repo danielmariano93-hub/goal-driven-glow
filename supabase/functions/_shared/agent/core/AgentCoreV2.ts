@@ -29,7 +29,7 @@ import {
 import { executeBrainWriteTurn } from "./ConversationBrainRuntime.ts";
 import { createTurnEvidenceCache } from "./TurnEvidenceCache.ts";
 import { classifyConfirmationAct } from "./ConfirmationVocabulary.ts";
-import { findPending } from "./PendingConfirmations.ts";
+import { findPending, type PendingRow } from "./PendingConfirmations.ts";
 import { confirmAndBuildReceipt } from "./ConfirmAndReceipt.ts";
 import { parseBankNotification } from "./BankNotificationParser.ts";
 import { DEFAULT_FAST_LOG_TOKEN, detectFastLog, loadFastLogToken } from "./FastLog.ts";
@@ -75,7 +75,7 @@ import { loadBrainMemory } from "./BrainUserContext.ts";
 import { resolveNarrowDeterministicTurn } from "./NarrowDeterministicGate.ts";
 import { compileDeterministicConversationTurn } from "./DeterministicConversationCompiler.ts";
 import {
-  advanceReferences, captureReferenceObjects, invalidateReferences,
+  advanceReferences, captureReferenceObjects, invalidateReferences, referenceFromOpenDraft, withOpenDraftReference,
 } from "./ConversationReferenceStore.ts";
 import {
   applyGroundedReferenceScope, executedReferenceScope, groundTurnContract,
@@ -698,9 +698,16 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     : withoutCurrentTurn(loadedHistory, input.text);
   // O recorte da memória (categoria/estabelecimento) só vale se a conversa atual ainda o cita: a memória é
   // por pessoa e sobrevive a conversas e dias ("e em agosto?" herdava a categoria de outra conversa).
-  const memory = rawMemory
+  const scopedMemory = rawMemory
     ? withoutStaleScope({ ...rawMemory, references: advanceReferences(rawMemory.references ?? []) }, history)
     : rawMemory;
+  // O rascunho aberto (ex.: "responda sim" do lembrete da parcela) é o assunto vivo da conversa.
+  const draftReference = await openDraftReference(sb, input.user_id, pending).catch(() => null);
+  const memory = draftReference && scopedMemory
+    ? { ...scopedMemory, references: withOpenDraftReference(scopedMemory.references, draftReference) }
+    : draftReference
+      ? ({ references: [draftReference] } as unknown as typeof scopedMemory)
+      : scopedMemory;
 
   // `nino_dialogue_state.v1`: resolve o que está aberto na conversa (oferta, pergunta,
   // meta ativa) ANTES de qualquer interpretação. Em "shadow" só registra.
@@ -1985,4 +1992,20 @@ async function executeContract(
       successful_execution: successfulSemanticExecution,
     },
   };
+}
+
+/** Rascunho de pagamento de dívida aberto → referência à dívida (para "paguei a parcela", "essa dívida"). */
+async function openDraftReference(
+  sb: any, userId: string, pending: PendingRow | null,
+): Promise<ReturnType<typeof referenceFromOpenDraft>> {
+  if (!pending || pending.kind !== "debt_payment") return null;
+  const debtId = String((pending.payload as Record<string, unknown> | null)?.debt_id ?? "");
+  if (!debtId) return null;
+  const { data } = await sb.from("debts").select("name").eq("id", debtId).eq("user_id", userId).maybeSingle();
+  const name = String((data as { name?: string } | null)?.name ?? "").trim();
+  if (!name) return null;
+  return referenceFromOpenDraft({
+    draft_id: pending.id, target: "debt", label: name,
+    created_at: pending.created_at ?? new Date().toISOString(), expires_at: pending.expires_at,
+  });
 }

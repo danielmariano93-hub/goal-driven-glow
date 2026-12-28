@@ -22,7 +22,8 @@ import { isHabitKind } from "../../intelligence/habitKinds.ts";
 import { confirmChangeFollowupDelivery } from "../changeLoop.ts";
 import { applyCommunicationInstruction, instructionFromEvidence } from "../changeMessage.ts";
 import { isEnabled } from "./FeatureFlags.ts";
-import { proposeActionFor, type ProposedAction } from "../../finance-core/proposedAction.ts";
+import { debtSignal, proposeActionFor, type ProposedAction, type ProposedActionOptions } from "../../finance-core/proposedAction.ts";
+import { resolveDebtPaymentAccount } from "./DebtPaymentAccount.ts";
 import { buildNarrativeEvidencePack, NARRATIVE_EVIDENCE_PACK_VERSION } from "../narrative/NarrativeEvidencePack.ts";
 import { narrativeEligibility } from "../narrative/TonePolicy.ts";
 import { composeNarrative, type NarrativeResult } from "../narrative/NarrativeComposer.ts";
@@ -333,7 +334,15 @@ async function prepareProposedAction(
 ): Promise<PreparedProposal | null> {
   try {
     if (!(await isEnabled("proactive_actions_v1", userId))) return null;
-    const action = proposeActionFor({ kind: candidate.kind, evidence: (candidate.evidence ?? {}) as Record<string, unknown> }, today());
+    const evidence = (candidate.evidence ?? {}) as Record<string, unknown>;
+    // Pagamento de dívida sai de uma conta: resolve antes de oferecer o "sim" (sem conta, o registro falhava).
+    let opts: ProposedActionOptions = {};
+    const debt = candidate.kind === "debt_overdue" || candidate.kind === "debt_due_soon" ? debtSignal(evidence) : null;
+    if (debt) {
+      const resolved = await resolveDebtPaymentAccount(sb, { user_id: userId, debt_id: String(debt.debt_id) });
+      opts = { payment_account: resolved.kind === "one" ? resolved.account : null };
+    }
+    const action = proposeActionFor({ kind: candidate.kind, evidence }, today(), opts);
     if (!action) return null;
     const { data: conversation } = await sb.from("conversations")
       .select("id").eq("user_id", userId).eq("phone_e164", phone).maybeSingle();

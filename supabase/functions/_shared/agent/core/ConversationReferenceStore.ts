@@ -425,6 +425,45 @@ export function captureReferenceObjects(
   return refs.slice(-4);
 }
 
+/**
+ * Rascunho aberto na conversa (ex.: o lembrete de parcela que oferece "responda sim") é
+ * assunto vivo: "paguei a parcela", "essa dívida", "ela" apontam para ele. O lembrete não
+ * passa por ferramenta de leitura, então sem isto a referência ficava vazia e o Nino
+ * perguntava "qual dívida?" logo depois de ter citado a dívida.
+ */
+export function referenceFromOpenDraft(args: {
+  draft_id: string;
+  target: ReferenceObject["target"];
+  label: string;
+  created_at: string;
+  expires_at: string;
+}): ReferenceObject | null {
+  const label = String(args.label ?? "").trim();
+  if (!label) return null;
+  return {
+    id: `draft:${args.draft_id}`,
+    type: "entity",
+    target: args.target,
+    entity_labels: [label],
+    topic_id: null,
+    created_at: args.created_at,
+    expires_at: args.expires_at,
+    turns_remaining: REFERENCE_MAX_TURNS,
+    status: "active",
+    source: { tool_name: "pending_confirmation", query_id: null },
+  };
+}
+
+/** Junta a referência do rascunho aberto às da conversa, sem duplicar o mesmo alvo e rótulo. */
+export function withOpenDraftReference(refs: ReferenceObject[] | null | undefined, draftRef: ReferenceObject | null): ReferenceObject[] {
+  const list = [...(refs ?? [])];
+  if (!draftRef) return list;
+  const label = normalized(draftRef.entity_labels[0] ?? "");
+  const already = list.some((ref) => ref.status === "active" && ref.target === draftRef.target
+    && ref.entity_labels.some((l) => normalized(l) === label));
+  return already ? list : [...list, draftRef];
+}
+
 export function advanceReferences(
   refs: ReferenceObject[] | null | undefined,
   now: Date = new Date(),
