@@ -383,11 +383,17 @@ export async function interpretConversationTurn(input: AuthorityInput): Promise<
       : humanTechnicalFallback(input, reason, semantic.telemetry);
   }
 
+  // Na divergência entre as leituras, o motivo leva em que elas divergiram (tipo, ação, entidade, período): sem isso
+  // o registro do turno dizia só "semantic_tier_disagreement" e a falha não dava para diagnosticar depois.
+  const baseReason = semantic.telemetry.error
+    ?? (semantic.review_reasons.length ? semantic.review_reasons.join("+") : null)
+    ?? (semantic.violations.length ? semantic.violations.join("+") : null)
+    ?? "semantic_authority_unavailable";
+  const divergence = semantic.review_reasons.length ? semantic.review_reasons.join("+") : "";
   const reason = String(
-    semantic.telemetry.error
-      ?? semantic.review_reasons.join("+")
-      ?? semantic.violations.join("+")
-      ?? "semantic_authority_unavailable",
+    divergence && /semantic_tier_disagreement/.test(String(baseReason)) && !String(baseReason).includes(divergence)
+      ? `${baseReason}:${divergence}`
+      : baseReason,
   ).slice(0, 220);
   console.warn("[ConversationAuthority] semantic authority unavailable", reason);
 

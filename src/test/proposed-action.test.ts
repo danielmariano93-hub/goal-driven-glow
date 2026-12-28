@@ -69,7 +69,8 @@ describe("ligações do A2 (contrato estático)", () => {
     expect(dispatcher).toMatch(/if \(outboundError\) await cancelDraft\(\)/);
   });
   it("a sugestão expira quando a pessoa muda de assunto e um 'sim' tardio não a executa", () => {
-    expect(fastPath).toMatch(/if \(act === "unrelated"\) \{\s*[\s\S]{0,300}expireProactiveProposals/);
+    // Antes de expirar, a frase é lida como resposta ao aviso ("paguei essa parcela" confirma; ver ProposalFollowUp).
+    expect(fastPath).toMatch(/if \(act === "unrelated"\) \{\s*[\s\S]{0,300}proposalFollowUpOf[\s\S]{0,900}expireProactiveProposals/);
     expect(fastPath).toMatch(/proactiveProposal\) \{/);
   });
   it("o lote de resultados encontra a ação pela sugestão", () => {
