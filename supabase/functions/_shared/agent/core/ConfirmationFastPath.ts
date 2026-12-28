@@ -93,7 +93,7 @@ export function proposalRecheckQuestion(summary: string | null | undefined): str
 }
 
 /** Rascunho vivo de um aviso + leitura da frase como resposta a ele (só para pagamento de dívida por enquanto). */
-async function proposalFollowUpOf(
+export async function proposalFollowUpOf(
   sb: SupabaseClient,
   args: { user_id: string; conversation_id: string; text: string },
 ): Promise<{ kind: ProposalFollowUp; row: PendingRow | null }> {
