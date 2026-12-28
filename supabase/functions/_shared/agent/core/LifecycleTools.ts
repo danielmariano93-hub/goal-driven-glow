@@ -10,6 +10,7 @@ import {
   type ToolResult,
 } from "../tools.ts";
 import { localDate } from "../../finance-core/ninoClock.ts";
+import { resolveDebtPaymentAccount } from "./DebtPaymentAccount.ts";
 import { moneyValue } from "../money.ts";
 
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -222,12 +223,22 @@ async function debtPayment(ctx: ToolContext, args: any): Promise<ToolResult> {
   const installmentCount = intValue(args.installments_covered ?? args.installments);
   const wantsFull = boolValue(args.full_payment) || /\b(quita|quitar|quitei|inteira|inteiro|toda|todo)\b/i.test(String(ctx.user_text ?? ""));
   if (amount == null && wantsFull) amount = Number(debt.outstanding_balance);
-  if (amount == null && installmentCount && Number(debt.installment_amount) > 0) amount = installmentCount * Number(debt.installment_amount);
+  // "Paguei a parcela do celular": uma parcela, no valor da parcela cadastrada.
+  const oneInstallment = installmentCount == null && amount == null && !wantsFull
+    && /\bparcela\b/i.test(String(ctx.user_text ?? "")) && !/\bparcelas\b/i.test(String(ctx.user_text ?? ""));
+  const coveredCount = installmentCount ?? (oneInstallment ? 1 : null);
+  if (amount == null && coveredCount && Number(debt.installment_amount) > 0) amount = coveredCount * Number(debt.installment_amount);
   if (amount == null || amount <= 0) return { ok: false, error: "debt_payment_amount_required" };
   if (amount > Number(debt.outstanding_balance) + 0.00001) return { ok: false, error: "debt_payment_exceeds_balance" };
-  const account = await resolveAccount(ctx, args.account ?? args.account_id);
-  if (Array.isArray(account) && args.account) return choiceError("account", account);
-  const selected = Array.isArray(account) ? null : account;
+  // O pagamento sai de uma conta: sem conta, o banco recusa no "sim". Escolhe agora ou pergunta.
+  const account = await resolveDebtPaymentAccount(ctx.sb, {
+    user_id: ctx.user_id, debt_id: debt.id, hint: args.account ?? args.account_id,
+  });
+  if (account.kind === "many") {
+    return { ok: false, error: "account_ambiguous", result: { choices: account.accounts, accounts: account.accounts } };
+  }
+  if (account.kind === "none") return { ok: false, error: "account_not_found", result: { accounts: [] } };
+  const selected = account.account;
   const paidAt = dateValue(args.paid_at ?? args.date) ?? localDate();
   const payload = {
     debt_id: debt.id,
@@ -236,12 +247,12 @@ async function debtPayment(ctx: ToolContext, args: any): Promise<ToolResult> {
     paid_at: paidAt,
     interest_amount: numberValue(args.interest_amount) ?? 0,
     fee_amount: numberValue(args.fee_amount) ?? 0,
-    installments_covered: installmentCount ?? 0,
+    installments_covered: coveredCount ?? 0,
     notes: args.notes ?? null,
     before: debt,
   };
   const verb = Math.abs(amount - Number(debt.outstanding_balance)) < 0.005 ? "Quitar" : "Registrar pagamento em";
-  return await draft(ctx, "debt_payment", payload, `${verb} “${debt.name}” em ${BRL.format(amount)}. Saldo atual: ${BRL.format(Number(debt.outstanding_balance))}.`);
+  return await draft(ctx, "debt_payment", payload, `${verb} “${debt.name}” em ${BRL.format(amount)}, saindo de ${selected.name}. Saldo atual: ${BRL.format(Number(debt.outstanding_balance))}.`);
 }
 
 async function categoryCreate(ctx: ToolContext, args: any): Promise<ToolResult> {

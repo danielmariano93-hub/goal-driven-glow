@@ -26,7 +26,7 @@ type SituationLike = { kind: string; evidence?: Record<string, unknown> | null }
 
 const DEBT_KINDS = new Set(["debt_overdue", "debt_due_soon"]);
 
-function debtSignal(evidence: Record<string, unknown> | null | undefined) {
+export function debtSignal(evidence: Record<string, unknown> | null | undefined) {
   const signals = Array.isArray(evidence?.signals) ? evidence!.signals as Array<Record<string, unknown>> : [];
   for (const signal of signals) {
     const ev = (signal?.evidence ?? {}) as Record<string, unknown>;
@@ -39,7 +39,10 @@ function debtSignal(evidence: Record<string, unknown> | null | undefined) {
  * Parcela de dívida vencida, vencendo hoje ou amanhã → "se já pagou, responda sim que eu registro".
  * Fora disso (vence em 7 dias, ciclo já pago, valor desconhecido) não há ação: o aviso sai como antes.
  */
-function debtPaymentAction(situation: SituationLike, today: string): ProposedAction | null {
+/** Conta de onde o pagamento sai: sem ela o banco recusa o registro, então o "sim" só é oferecido com conta. */
+export type ProposedActionOptions = { payment_account?: { id: string; name: string } | null };
+
+function debtPaymentAction(situation: SituationLike, today: string, opts: ProposedActionOptions = {}): ProposedAction | null {
   const ev = debtSignal(situation.evidence);
   if (!ev) return null;
   const amount = Number(ev.installment_amount);
@@ -52,6 +55,11 @@ function debtPaymentAction(situation: SituationLike, today: string): ProposedAct
   if (!due) return null;
   const name = String(ev.debt_name ?? "dívida");
   const value = formatBRL(amount);
+  // Quem chama informa a conta (resolvida antes de enviar). Conta conhecida como inexistente/ambígua
+  // (null) = sem ação: a pessoa ainda pode contar que pagou, e o chat pergunta a conta.
+  if (opts.payment_account === null) return null;
+  const account = opts.payment_account ?? null;
+  const from = account ? `, saindo de ${account.name}` : "";
   return {
     version: PROPOSED_ACTION_VERSION,
     action_kind: "debt.pay",
@@ -59,15 +67,15 @@ function debtPaymentAction(situation: SituationLike, today: string): ProposedAct
     payload: {
       debt_id: ev.debt_id,
       amount,
-      account_id: null,
+      account_id: account?.id ?? null,
       paid_at: today,
       interest_amount: 0,
       fee_amount: 0,
       installments_covered: 1,
       notes: "Registrado a partir do aviso de vencimento do Nino",
     },
-    summary: `Registrar o pagamento da parcela de “${name}” em ${value}.`,
-    confirm_text: `Se já pagou, responda *sim* que eu registro o pagamento de ${value} em “${name}”. Se ainda não, é só seguir.`,
+    summary: `Registrar o pagamento da parcela de “${name}” em ${value}${from}.`,
+    confirm_text: `Se já pagou, responda *sim* que eu registro o pagamento de ${value} em “${name}”${from}. Se ainda não, é só seguir.`,
     expires_hours: 12,
   };
 }
@@ -100,8 +108,8 @@ function duplicateChargeAction(situation: SituationLike): ProposedAction | null 
   };
 }
 
-export function proposeActionFor(situation: SituationLike, today: string): ProposedAction | null {
-  if (DEBT_KINDS.has(situation.kind)) return debtPaymentAction(situation, today);
+export function proposeActionFor(situation: SituationLike, today: string, opts: ProposedActionOptions = {}): ProposedAction | null {
+  if (DEBT_KINDS.has(situation.kind)) return debtPaymentAction(situation, today, opts);
   if (situation.kind === "duplicate_charge") return duplicateChargeAction(situation);
   return null;
 }
