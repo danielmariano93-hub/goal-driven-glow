@@ -32,6 +32,7 @@ import { classifyConfirmationAct } from "./ConfirmationVocabulary.ts";
 import { findPending, type PendingRow } from "./PendingConfirmations.ts";
 import { confirmAndBuildReceipt } from "./ConfirmAndReceipt.ts";
 import { parseBankNotification } from "./BankNotificationParser.ts";
+import { claimsCompletedWrite, NO_WRITE_HAPPENED_REPLY } from "./WriteClaimGuard.ts";
 import { DEFAULT_FAST_LOG_TOKEN, detectFastLog, loadFastLogToken } from "./FastLog.ts";
 import { classifyBenefitMessage } from "../benefitFastLog.ts";
 import { enqueueReply } from "./OutboundQueue.ts";
@@ -1358,6 +1359,14 @@ async function executeContract(
   if (contract.mode === "converse") {
     // Technical fallbacks and closed-compiler replies (which may carry
     // persisted evidence numbers) are delivered verbatim.
+    // Conversa não grava: "já corrigi", "anotei" aqui seria um lançamento que não existe.
+    if (!ctx.fromClosedCompiler && claimsCompletedWrite(contract.direct_reply)) {
+      TURN_TRACES.get(input)?.notes.push("converse_write_claim_blocked");
+      return {
+        contract, reply: NO_WRITE_HAPPENED_REPLY, reply_kind: "info", path: ctx.semanticResolutionPath,
+        compose_kind: null, evidence: [],
+      };
+    }
     return {
       contract, reply: contract.direct_reply!, reply_kind: "info", path: ctx.semanticResolutionPath,
       compose_kind: ctx.fromClosedCompiler ? null : ctx.brainOk ? "conversation" : "recovery",
