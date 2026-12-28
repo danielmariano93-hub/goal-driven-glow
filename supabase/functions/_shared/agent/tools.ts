@@ -4215,10 +4215,13 @@ export const AGENT_TOOLS: ToolSpec[] = [
   },
   {
     name: "get_debt_status",
-    description: "Situação das DÍVIDAS: parcelas vencidas sem pagamento registrado (atraso, com dias e valor), próxima parcela a vencer e dívidas sem agenda cadastrada. Use para 'estou atrasado em alguma dívida', 'qual parcela vence agora', 'minhas dívidas'.",
+    description: "Situação das DÍVIDAS: parcelas vencidas sem pagamento registrado (atraso, com dias e valor), próxima parcela a vencer e dívidas sem agenda cadastrada. Use para 'estou atrasado em alguma dívida', 'qual parcela vence agora', 'minhas dívidas'. Com order='payoff', traz a ORDEM para quitar ('qual dívida eu pago primeiro?'): atraso primeiro, depois juros mais caros, depois menor saldo.",
     parameters: {
       type: "object",
-      properties: { due_soon_days: { type: "integer", minimum: 1, maximum: 15 } },
+      properties: {
+        due_soon_days: { type: "integer", minimum: 1, maximum: 15 },
+        order: { type: "string", enum: ["payoff"] },
+      },
       additionalProperties: false,
     },
     execute: get_debt_status,

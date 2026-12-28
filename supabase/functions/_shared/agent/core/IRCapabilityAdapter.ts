@@ -370,6 +370,12 @@ function mapQuery(q: FinancialQuery, ir: FinancialQueryIR): Mapping | null {
     return { tool: "get_spendable_until_month_end", capability: "financial_snapshot", execution: "deterministic", args: {} };
   }
 
+  // "Qual dívida eu pago primeiro?": ordem para quitar, calculada pelo motor (atraso, juros, saldo).
+  if (q.metric === "debt_priority" && !q.filters.length && !q.group_by.length
+    && ["value", "rank", "sum"].includes(q.operation)) {
+    return { tool: "get_debt_status", capability: "debt_status", execution: "deterministic", args: { order: "payoff" } };
+  }
+
   // "Por que o caixa fica negativo?", "quais lançamentos futuros pesam?": projeção de
   // caixa dia a dia, a mesma conta do alerta proativo.
   if (q.metric === "balance" && q.operation === "forecast" && !q.filters.length && !q.group_by.length) {
@@ -505,6 +511,7 @@ export const EXECUTABLE_ONTOLOGY: string[] = [
   "future_installments + value|sum com filtro merchant (parcelas que faltam num estabelecimento)",
   "transaction_list + value|sum (lançamentos do período, filtros opcionais: category, merchant)",
   "card_invoice + value|sum (fatura do cartão de um mês, com cartão opcional)",
+  "debt_priority + value|rank (qual dívida pagar primeiro: atraso, depois juros mais caros, depois menor saldo)",
   "spendable_amount + value|sum|forecast (quanto posso gastar / quanto sobra até o fim do mês: saldo + entradas previstas − contas e fatura do mês)",
   "benefit_balance + value|sum (Ticket Alimentação: saldo do benefício, quando acaba, quanto posso gastar por dia)",
 ];
