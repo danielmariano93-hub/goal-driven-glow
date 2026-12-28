@@ -31,6 +31,7 @@ import { createTurnEvidenceCache } from "./TurnEvidenceCache.ts";
 import { classifyConfirmationAct } from "./ConfirmationVocabulary.ts";
 import { findPending, type PendingRow } from "./PendingConfirmations.ts";
 import { confirmAndBuildReceipt } from "./ConfirmAndReceipt.ts";
+import { proposalFollowUpOf } from "./ConfirmationFastPath.ts";
 import { parseBankNotification } from "./BankNotificationParser.ts";
 import { claimsCompletedWrite, NO_WRITE_HAPPENED_REPLY } from "./WriteClaimGuard.ts";
 import { DEFAULT_FAST_LOG_TOKEN, detectFastLog, loadFastLogToken } from "./FastLog.ts";
@@ -588,7 +589,13 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
 
   const pending = await findPending(sb, input.conversation_id, input.user_id).catch(() => null);
   const confirmationAct = classifyConfirmationAct(input.text);
-  if (pending && (confirmationAct === "confirm" || confirmationAct === "cancel" || confirmationAct === "ambiguous")) {
+  // Resposta ao rascunho de um aviso ("já paguei essa parcela"): o fast path de confirmação resolve (ProposalFollowUp).
+  // Sem esta rota a frase seguia aqui como pedido novo, sem o rascunho, e as duas leituras divergiam.
+  const proposalFollowUp = pending && confirmationAct === "unrelated"
+    ? (await proposalFollowUpOf(sb, { user_id: input.user_id, conversation_id: input.conversation_id, text: input.text })
+      .catch(() => ({ kind: "unrelated" as const }))).kind
+    : "unrelated";
+  if (pending && (confirmationAct === "confirm" || confirmationAct === "cancel" || confirmationAct === "ambiguous" || proposalFollowUp !== "unrelated")) {
     return await handleLegacyTurn(input);
   }
   // "Na verdade foi 45" com um rascunho de lançamento vivo: o caminho de confirmação corrige o valor em código. Sem

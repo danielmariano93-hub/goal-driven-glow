@@ -157,3 +157,19 @@ describe("bateria", () => {
     expect(l01.turns({})[1]).toEqual({ text: "sim" });
   });
 });
+
+// Bateria depois do PR 612: o fast path estava certo, mas o turno nunca chegava nele. A arquitetura V2 só desvia para o
+// caminho de confirmação quando a frase é sim/não/ambígua; "já paguei essa parcela" é "unrelated" para o vocabulário e
+// seguia direto para o interpretador. A rota agora pergunta ao ProposalFollowUp antes de decidir.
+import { readFileSync } from "node:fs";
+describe("a rota V2 leva a resposta ao aviso até o fast path", () => {
+  const v2 = readFileSync("supabase/functions/_shared/agent/core/AgentCoreV2.ts", "utf8");
+  it("consulta o ProposalFollowUp quando há rascunho e a frase não é sim/não", () => {
+    expect(v2).toMatch(/import \{ proposalFollowUpOf \} from "\.\/ConfirmationFastPath\.ts"/);
+    expect(v2).toMatch(/pending && confirmationAct === "unrelated"\s*\?\s*\(await proposalFollowUpOf\(/);
+    expect(v2).toMatch(/proposalFollowUp !== "unrelated"\)\) \{\s*return await handleLegacyTurn\(input\)/);
+  });
+  it("o caminho legado (AgentCore) roda o fast path de confirmação", () => {
+    expect(readFileSync("supabase/functions/_shared/agent/core/AgentCore.ts", "utf8")).toMatch(/runConfirmationFastPath\(sb,/);
+  });
+});
