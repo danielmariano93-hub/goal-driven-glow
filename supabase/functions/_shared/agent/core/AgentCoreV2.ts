@@ -29,10 +29,10 @@ import {
 import { executeBrainWriteTurn } from "./ConversationBrainRuntime.ts";
 import { createTurnEvidenceCache } from "./TurnEvidenceCache.ts";
 import { classifyConfirmationAct } from "./ConfirmationVocabulary.ts";
-import { claimsCompletedWrite, NO_WRITE_HAPPENED_REPLY } from "./WriteClaimGuard.ts";
 import { findPending } from "./PendingConfirmations.ts";
 import { confirmAndBuildReceipt } from "./ConfirmAndReceipt.ts";
 import { parseBankNotification } from "./BankNotificationParser.ts";
+import { claimsCompletedWrite, NO_WRITE_HAPPENED_REPLY } from "./WriteClaimGuard.ts";
 import { DEFAULT_FAST_LOG_TOKEN, detectFastLog, loadFastLogToken } from "./FastLog.ts";
 import { classifyBenefitMessage } from "../benefitFastLog.ts";
 import { enqueueReply } from "./OutboundQueue.ts";
