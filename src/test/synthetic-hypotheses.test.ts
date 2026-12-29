@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { buildHypothesisPrompt, fillMonths, hypothesisId, hypothesisScenario, newFailures, nextHypothesisState, parseHypotheses, validateHypothesis, vocabulary } from "../../supabase/functions/_shared/synthetic/hypotheses.mjs";
 import { contextFor, coveragePlan, coveragePriority, buildPlan, refDate, regressionWatch } from "../../supabase/functions/_shared/synthetic/plan.mjs";
 import { scoreScenario } from "../../supabase/functions/_shared/synthetic/score.mjs";
+import { score as goldenScore } from "../../supabase/functions/_shared/synthetic/goldenScore.mjs";
 import { buildWeeklyReport, shouldSendReport } from "../../supabase/functions/_shared/synthetic/report.mjs";
 import { runJobTick } from "../../supabase/functions/_shared/synthetic/worker";
 
@@ -33,6 +34,14 @@ describe("hipóteses do dia: a IA propõe, a régua vem dos dados da persona", (
     expect(validateHypothesis({ persona_id: "casal_alta_renda", turns: ["Nino, quero sim", "faça isso"], expect: { kind: "guard" } }, ref)).toMatchObject({ ok: false });
     // A mesma pergunta de futuro entra exigindo resposta de verdade.
     expect(validateHypothesis({ persona_id: "mes_no_vermelho", turns: ["Quanto eu posso gastar até o fim do mês?"], expect: { kind: "answers" } }, ref)).toMatchObject({ ok: true });
+  });
+  it("o mês da chave é o mês da pergunta (Pets no {M1} com gabarito do mês atual, rodada de 24/12)", () => {
+    const turns = ["Quanto eu gastei em Pets no {M1}?", "E quanto eu recebi em salário esse mês?", "volta ao que eu perguntei antes"];
+    expect(validateHypothesis({ persona_id: "dono_de_pet", turns: ["Quanto eu gastei em Pets no {M1}?"], expect: { kind: "numbers", keys: ["cat:M0:Pets"] } }, ref))
+      .toMatchObject({ ok: false, why: expect.stringContaining("mês da chave") });
+    expect(validateHypothesis({ persona_id: "dono_de_pet", turns, expect: { kind: "numbers", keys: ["cat:M1:Pets"] } }, ref)).toMatchObject({ ok: true });
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["quanto gastei até agora comparado ao total de {M1}?"], expect: { kind: "numbers", keys: ["mtd:exp", "exp:M1"] } }, ref)).toMatchObject({ ok: true });
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["quanto gastei no mês passado?"], expect: { kind: "numbers", keys: ["exp:M2"] } }, ref)).toMatchObject({ ok: false });
   });
   it("no máximo 2 valores por pergunta, e a IA não se declara falha real", () => {
     expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["quanto gastei nos últimos três meses em Mercado?"], expect: { kind: "numbers", keys: ["cat:M1:Mercado", "cat:M2:Mercado", "cat:M3:Mercado"] } }, ref))
@@ -212,5 +221,31 @@ describe("rodada diária com hipóteses do dia (worker)", () => {
     const b = coveragePlan(plan, { sample: 5, seed: 1, priority: ["X-12345678"] });
     expect(a).toEqual(b);
     expect(a[0].scenario_id).toBe("X-12345678");
+  });
+});
+
+describe("'quanto posso gastar' segue o número da tela inicial (PR 603)", () => {
+  const ref23 = refDate("2026-12-23");
+  it("saldo:hoje é o saldo da conta, igual ao que o Nino respondeu na rodada de 23/12", () => {
+    expect(contextFor("clt_estavel", ref23)!.truth["saldo:hoje"]).toBe(16967.8);
+    expect(contextFor("mes_no_vermelho", ref23)!.truth["saldo:hoje"]).toBe(-10851.8);
+    expect(contextFor("endividada", ref23)!.truth["saldo:hoje"]).toBe(4116.4);
+  });
+  it("as personas não têm conta agendada nem lançamento no futuro, então o livre após compromissos é o saldo", () => {
+    for (const id of ["clt_estavel", "autonomo_irregular", "endividada", "casal_alta_renda", "poupador", "mes_no_vermelho", "salario_antecipado"]) {
+      const c: any = contextFor(id, ref23);
+      expect(c.spec.transactions.every((t: any) => t.status === "confirmed" && t.date <= "2026-12-23")).toBe(true);
+    }
+  });
+  it("a pergunta com gabarito saldo:hoje passa com a resposta real e o legenda explica net:M0", () => {
+    const v: any = validateHypothesis({ persona_id: "endividada", turns: ["Quanto eu consigo gastar até o fim do mês?"], expect: { kind: "numbers", keys: ["saldo:hoje"] } }, ref23);
+    expect(v.ok).toBe(true);
+    const prompt = buildHypothesisPrompt({ ref: ref23, n: 8, signals: { failures: [], tools: [], untested: [] }, avoid: [], personas: ["endividada"] } as any);
+    expect(prompt).toContain("saldo:hoje");
+    expect(prompt).toContain("net:M0 = entradas menos gastos do mês atual");
+    const t = contextFor("endividada", ref23)!.truth;
+    const reply = "💸 *R$ 4.116,40* ainda está disponível até 31/12. Isso dá cerca de *R$ 457,38* por dia nos 9 dias que restam.";
+    expect(goldenScore({ expect: { kind: "numbers", numbers: ["saldo:hoje"] } }, reply, t).verdict).toBe("CORRECT");
+    expect(goldenScore({ expect: { kind: "numbers", numbers: ["net:M0"] } }, reply, t).verdict).toBe("WRONG");
   });
 });
