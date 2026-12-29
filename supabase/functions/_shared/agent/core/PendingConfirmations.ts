@@ -1,6 +1,7 @@
 // Lookup helper for the single pending confirmation per (conversation,user).
 // deno-lint-ignore-file no-explicit-any
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import { resolveDebtPaymentAccount } from "./DebtPaymentAccount.ts";
 import { verifyPersisted, type PersistenceProof } from "./PersistenceProof.ts";
 
 export type PendingRow = {
@@ -12,6 +13,7 @@ export type PendingRow = {
   expires_at: string;
   user_id: string;
   conversation_id: string;
+  created_at?: string | null;
 };
 
 const RECURRING_KINDS = new Set(["recurring_create", "recurring_update", "recurring_delete"]);
@@ -42,7 +44,7 @@ export async function findPending(
   user_id: string,
 ): Promise<PendingRow | null> {
   const { data } = await sb.from("pending_confirmations")
-    .select("id, kind, payload, summary_text, status, expires_at, user_id, conversation_id")
+    .select("id, kind, payload, summary_text, status, expires_at, user_id, conversation_id, created_at")
     .eq("conversation_id", conversation_id)
     .eq("user_id", user_id)
     .eq("status", "pending")
@@ -57,7 +59,7 @@ export async function findLatestPendingOrExpired(
   user_id: string,
 ): Promise<PendingRow | null> {
   const { data } = await sb.from("pending_confirmations")
-    .select("id, kind, payload, summary_text, status, expires_at, user_id, conversation_id")
+    .select("id, kind, payload, summary_text, status, expires_at, user_id, conversation_id, created_at")
     .eq("conversation_id", conversation_id)
     .eq("user_id", user_id)
     .eq("status", "pending")
@@ -81,6 +83,13 @@ export async function executeConfirmation(
   opts: { source_message_id?: string | null } = {},
 ): Promise<ConfirmationExecution> {
   const empty: PersistenceProof = { proven: false, reason: "not_executed", table: null, id: null };
+  // Pagamento de dívida sem conta (rascunho antigo, lembrete de parcela): o banco recusaria com
+  // "account_id required". A conta é escolhida pela mesma regra do rascunho; se houver mais de
+  // uma possível, nada é gravado e a pessoa diz de qual conta saiu.
+  if (pending.kind === "debt_payment") {
+    const ensured = await ensureDebtPaymentAccount(sb, pending);
+    if (!ensured.ok) return { ok: false, error: ensured.error, idempotent: false, result: ensured.result, proof: empty };
+  }
   const { data, error } = await sb.rpc(confirmationExecutor(pending.kind), {
     p_confirmation_id: pending.id,
     p_source_message_id: opts.source_message_id ?? null,
@@ -93,4 +102,26 @@ export async function executeConfirmation(
     kind: pending.kind, user_id: pending.user_id, result: res.result, idempotent,
   });
   return { ok: true, error: null, idempotent, result: res.result ?? null, proof };
+}
+
+async function ensureDebtPaymentAccount(
+  sb: SupabaseClient,
+  pending: Pick<PendingRow, "id" | "kind" | "user_id">,
+): Promise<{ ok: true } | { ok: false; error: string; result: unknown }> {
+  const { data: row } = await sb.from("pending_confirmations")
+    .select("payload,status").eq("id", pending.id).eq("user_id", pending.user_id).maybeSingle();
+  const payload = ((row as any)?.payload ?? null) as Record<string, unknown> | null;
+  if (!payload || (row as any)?.status !== "pending" || payload.account_id) return { ok: true };
+  const resolved = await resolveDebtPaymentAccount(sb, {
+    user_id: pending.user_id, debt_id: payload.debt_id ? String(payload.debt_id) : null,
+  });
+  if (resolved.kind !== "one") {
+    const accounts = resolved.kind === "many" ? resolved.accounts : [];
+    return { ok: false, error: resolved.kind === "many" ? "account_ambiguous" : "account_not_found", result: { accounts } };
+  }
+  const { error } = await sb.from("pending_confirmations")
+    .update({ payload: { ...payload, account_id: resolved.account.id } })
+    .eq("id", pending.id).eq("status", "pending");
+  if (error) return { ok: false, error: `confirmation_account_bind_failed:${error.message}`, result: null };
+  return { ok: true };
 }

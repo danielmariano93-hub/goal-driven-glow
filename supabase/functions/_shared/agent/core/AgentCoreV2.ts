@@ -29,9 +29,11 @@ import {
 import { executeBrainWriteTurn } from "./ConversationBrainRuntime.ts";
 import { createTurnEvidenceCache } from "./TurnEvidenceCache.ts";
 import { classifyConfirmationAct } from "./ConfirmationVocabulary.ts";
-import { findPending } from "./PendingConfirmations.ts";
+import { findPending, type PendingRow } from "./PendingConfirmations.ts";
 import { confirmAndBuildReceipt } from "./ConfirmAndReceipt.ts";
+import { proposalFollowUpOf } from "./ConfirmationFastPath.ts";
 import { parseBankNotification } from "./BankNotificationParser.ts";
+import { claimsCompletedWrite, NO_WRITE_HAPPENED_REPLY } from "./WriteClaimGuard.ts";
 import { DEFAULT_FAST_LOG_TOKEN, detectFastLog, loadFastLogToken } from "./FastLog.ts";
 import { classifyBenefitMessage } from "../benefitFastLog.ts";
 import { enqueueReply } from "./OutboundQueue.ts";
@@ -58,7 +60,7 @@ import { MAX_IR_QUERIES, type DialogueActLabel } from "./FinancialQueryIR.ts";
 import { executionPlanTelemetry } from "./ExecutionPlanTelemetry.ts";
 import { inheritedScopeNote, type ScopeFilter } from "./InheritedScopeNote.ts";
 import { estimateCost } from "./Observability.ts";
-import { PROTECTED_ENGINE_FAILURE_REPLY } from "./ProtectedAnalyticalRouting.ts";
+import { PROTECTED_ENGINE_FAILURE_REPLY, READ_ENGINE_FAILURE_REPLY } from "./ProtectedAnalyticalRouting.ts";
 import { executeDeterministicCapability } from "./DeterministicAnswers.ts";
 import { resolveV2DeterministicReadCapability } from "./V2DeterministicHumanGate.ts";
 import { resolveBrainAdvisory } from "./BrainAdvisoryBridge.ts";
@@ -75,7 +77,7 @@ import { loadBrainMemory } from "./BrainUserContext.ts";
 import { resolveNarrowDeterministicTurn } from "./NarrowDeterministicGate.ts";
 import { compileDeterministicConversationTurn } from "./DeterministicConversationCompiler.ts";
 import {
-  advanceReferences, captureReferenceObjects, invalidateReferences,
+  advanceReferences, captureReferenceObjects, invalidateReferences, referenceFromOpenDraft, withOpenDraftReference,
 } from "./ConversationReferenceStore.ts";
 import {
   applyGroundedReferenceScope, executedReferenceScope, groundTurnContract,
@@ -587,7 +589,13 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
 
   const pending = await findPending(sb, input.conversation_id, input.user_id).catch(() => null);
   const confirmationAct = classifyConfirmationAct(input.text);
-  if (pending && (confirmationAct === "confirm" || confirmationAct === "cancel" || confirmationAct === "ambiguous")) {
+  // Resposta ao rascunho de um aviso ("já paguei essa parcela"): o fast path de confirmação resolve (ProposalFollowUp).
+  // Sem esta rota a frase seguia aqui como pedido novo, sem o rascunho, e as duas leituras divergiam.
+  const proposalFollowUp = pending && confirmationAct === "unrelated"
+    ? (await proposalFollowUpOf(sb, { user_id: input.user_id, conversation_id: input.conversation_id, text: input.text })
+      .catch(() => ({ kind: "unrelated" as const }))).kind
+    : "unrelated";
+  if (pending && (confirmationAct === "confirm" || confirmationAct === "cancel" || confirmationAct === "ambiguous" || proposalFollowUp !== "unrelated")) {
     return await handleLegacyTurn(input);
   }
   // "Na verdade foi 45" com um rascunho de lançamento vivo: o caminho de confirmação corrige o valor em código. Sem
@@ -698,9 +706,16 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
     : withoutCurrentTurn(loadedHistory, input.text);
   // O recorte da memória (categoria/estabelecimento) só vale se a conversa atual ainda o cita: a memória é
   // por pessoa e sobrevive a conversas e dias ("e em agosto?" herdava a categoria de outra conversa).
-  const memory = rawMemory
+  const scopedMemory = rawMemory
     ? withoutStaleScope({ ...rawMemory, references: advanceReferences(rawMemory.references ?? []) }, history)
     : rawMemory;
+  // O rascunho aberto (ex.: "responda sim" do lembrete da parcela) é o assunto vivo da conversa.
+  const draftReference = await openDraftReference(sb, input.user_id, pending).catch(() => null);
+  const memory = draftReference && scopedMemory
+    ? { ...scopedMemory, references: withOpenDraftReference(scopedMemory.references, draftReference) }
+    : draftReference
+      ? ({ references: [draftReference] } as unknown as typeof scopedMemory)
+      : scopedMemory;
 
   // `nino_dialogue_state.v1`: resolve o que está aberto na conversa (oferta, pergunta,
   // meta ativa) ANTES de qualquer interpretação. Em "shadow" só registra.
@@ -1351,6 +1366,14 @@ async function executeContract(
   if (contract.mode === "converse") {
     // Technical fallbacks and closed-compiler replies (which may carry
     // persisted evidence numbers) are delivered verbatim.
+    // Conversa não grava: "já corrigi", "anotei" aqui seria um lançamento que não existe.
+    if (!ctx.fromClosedCompiler && claimsCompletedWrite(contract.direct_reply)) {
+      TURN_TRACES.get(input)?.notes.push("converse_write_claim_blocked");
+      return {
+        contract, reply: NO_WRITE_HAPPENED_REPLY, reply_kind: "info", path: ctx.semanticResolutionPath,
+        compose_kind: null, evidence: [],
+      };
+    }
     return {
       contract, reply: contract.direct_reply!, reply_kind: "info", path: ctx.semanticResolutionPath,
       compose_kind: ctx.fromClosedCompiler ? null : ctx.brainOk ? "conversation" : "recovery",
@@ -1591,6 +1614,8 @@ async function executeContract(
 
   const plan = buildTurnPlan({ text: canonical, history: [] });
   const comparisonIntent = contract.financial_read?.queries.some((query) => query.operation === "compare") ?? false;
+  // A recusa honesta fala de "comparação" só quando a pergunta é mesmo uma comparação.
+  const engineFailureReply = comparisonIntent ? PROTECTED_ENGINE_FAILURE_REPLY : READ_ENGINE_FAILURE_REPLY;
   const comparisonExpressions = comparisonPeriodExpressions(contract);
   const statisticalTargetExpression = contract.financial_read?.queries.find((query) =>
     query.operation === "compare"
@@ -1701,7 +1726,7 @@ async function executeContract(
     typical_monthly_enabled: true,
     generic_aggregate_enabled: await isEnabled("generic_aggregate_v1", input.user_id).catch(() => false),
     authoritative_contract: true,
-    failure_reply: PROTECTED_ENGINE_FAILURE_REPLY,
+    failure_reply: engineFailureReply,
   }, {
     compile: async (args) => {
       if (args.replan) return null;
@@ -1828,7 +1853,7 @@ async function executeContract(
 
   if (!semantic) {
     return {
-      contract, reply: PROTECTED_ENGINE_FAILURE_REPLY, reply_kind: "info", path: "deterministic_fallback",
+      contract, reply: engineFailureReply, reply_kind: "info", path: "deterministic_fallback",
       compose_kind: "recovery", evidence: [], error: "authoritative_semantic_pipeline_failed",
     };
   }
@@ -1872,7 +1897,7 @@ async function executeContract(
   const honestDomainFailure = semantic.telemetry?.executed_by === "honest_domain_failure";
   const fulfillmentBlocked = !!fulfillment && !fulfillment.ok && !!semantic.turn && !honestDomainFailure;
   if (fulfillmentBlocked) {
-    reply = PROTECTED_ENGINE_FAILURE_REPLY;
+    reply = engineFailureReply;
     replyKind = "info";
   }
   if (replyKind === "info" && !fulfillmentBlocked && suggestionsAllowed(ctx.durableUserContext)) {
@@ -1983,4 +2008,20 @@ async function executeContract(
       successful_execution: successfulSemanticExecution,
     },
   };
+}
+
+/** Rascunho de pagamento de dívida aberto → referência à dívida (para "paguei a parcela", "essa dívida"). */
+async function openDraftReference(
+  sb: any, userId: string, pending: PendingRow | null,
+): Promise<ReturnType<typeof referenceFromOpenDraft>> {
+  if (!pending || pending.kind !== "debt_payment") return null;
+  const debtId = String((pending.payload as Record<string, unknown> | null)?.debt_id ?? "");
+  if (!debtId) return null;
+  const { data } = await sb.from("debts").select("name").eq("id", debtId).eq("user_id", userId).maybeSingle();
+  const name = String((data as { name?: string } | null)?.name ?? "").trim();
+  if (!name) return null;
+  return referenceFromOpenDraft({
+    draft_id: pending.id, target: "debt", label: name,
+    created_at: pending.created_at ?? new Date().toISOString(), expires_at: pending.expires_at,
+  });
 }

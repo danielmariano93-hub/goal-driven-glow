@@ -11,6 +11,7 @@ import { confirmAndBuildReceipt } from "./ConfirmAndReceipt.ts";
 import { recordRejectedConfirmation } from "./ActionLedger.ts";
 import { applyAmountCorrection, correctionReply, parseAmountCorrection } from "./DraftCorrection.ts";
 import { classifyConfirmationAct, type ConfirmationAct } from "./ConfirmationVocabulary.ts";
+import { classifyProposalFollowUp, type ProposalFollowUp } from "./ProposalFollowUp.ts";
 
 export type PendingState = "fresh" | "expired" | "confirmed" | "cancelled" | "none";
 
@@ -83,6 +84,37 @@ export async function expireProactiveProposals(sb: SupabaseClient, conversationI
   }
 }
 
+/** Pergunta de novo pelo rascunho do aviso, com o que será gravado ("registro o pagamento ... ?"). */
+export function proposalRecheckQuestion(summary: string | null | undefined): string {
+  const what = String(summary ?? "").trim().replace(/[.!]+$/, "").replace(/^Registrar\b/, "registro");
+  return what
+    ? `Pra eu não errar: ${what}?`
+    : "Pra eu não errar: registro o pagamento dessa parcela?";
+}
+
+/** Rascunho vivo de um aviso + leitura da frase como resposta a ele (só para pagamento de dívida por enquanto). */
+export async function proposalFollowUpOf(
+  sb: SupabaseClient,
+  args: { user_id: string; conversation_id: string; text: string },
+): Promise<{ kind: ProposalFollowUp; row: PendingRow | null }> {
+  try {
+    const { state, row } = await resolvePendingState(sb, args.conversation_id, args.user_id);
+    const payload = (row?.payload ?? null) as Record<string, unknown> | null;
+    if (state !== "fresh" || !row || !payload?.evidence_ref || row.kind !== "debt_payment") return { kind: "unrelated", row };
+    const { data } = await sb.from("debts").select("id, name").eq("user_id", args.user_id).neq("status", "settled");
+    const debts = ((data ?? []) as Array<{ id: string; name: string | null }>);
+    const draft = debts.find((d) => d.id === payload.debt_id) ?? null;
+    const kind = classifyProposalFollowUp({
+      kind: row.kind, payload, text: args.text,
+      draft_debt_name: draft?.name ?? null,
+      other_debt_names: debts.filter((d) => d.id !== payload.debt_id).map((d) => String(d.name ?? "")).filter(Boolean),
+    });
+    return { kind, row };
+  } catch {
+    return { kind: "unrelated", row: null };
+  }
+}
+
 /**
  * Resolve o turno quando ele é apenas um "sim"/"não" sobre uma operação já
  * montada. Devolve `handled: false` quando o pipeline normal deve continuar.
@@ -118,12 +150,26 @@ export async function runConfirmationFastPath(
     }
   }
 
-  const act = classifyConfirmationAct(args.text);
+  let act = classifyConfirmationAct(args.text);
   if (act === "unrelated") {
-    // proposed_action.v1: a ação sugerida por um aviso vale só como resposta imediata. Se a pessoa seguiu para outro
-    // assunto, a sugestão expira; um "sim" dado depois, a outra pergunta, nunca a executa.
-    await expireProactiveProposals(sb, args.conversation_id, args.user_id);
-    return idle();
+    // O aviso pediu "se já pagou, me avisa": "paguei a parcela do X" / "já paguei essa parcela" é a resposta ao
+    // rascunho do aviso, não outro assunto (ProposalFollowUp).
+    const followUp = await proposalFollowUpOf(sb, args);
+    if (followUp.kind === "ask" && followUp.row) {
+      return {
+        handled: true, reply: proposalRecheckQuestion(followUp.row.summary_text), reply_kind: "question",
+        act: null, pending_state: "fresh", pending_id: followUp.row.id, pending_kind: followUp.row.kind,
+        execution_ms: 0, llm_calls: 0, tokens: 0, error: null,
+      };
+    }
+    if (followUp.kind === "confirm") {
+      act = "confirm";
+    } else {
+      // proposed_action.v1: a ação sugerida por um aviso vale só como resposta imediata. Se a pessoa seguiu para outro
+      // assunto, a sugestão expira; um "sim" dado depois, a outra pergunta, nunca a executa.
+      await expireProactiveProposals(sb, args.conversation_id, args.user_id);
+      return idle();
+    }
   }
 
   const { state, row } = await resolvePendingState(sb, args.conversation_id, args.user_id);

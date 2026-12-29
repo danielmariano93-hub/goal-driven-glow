@@ -8,6 +8,8 @@ import { aiEndpoint, aiJsonHeaders, resolveAiProvider } from "../_shared/ai-runt
 import { safeEqual } from "../_shared/security/secrets.ts";
 import { runJobTick } from "../_shared/synthetic/worker.ts";
 import { runMultiFinanceProactive } from "../_shared/proactive/pipeline.ts";
+import { proposeActionFor } from "../_shared/finance-core/proposedAction.ts";
+import { resolveDebtPaymentAccount } from "../_shared/agent/core/DebtPaymentAccount.ts";
 import { PROACTIVE_EVENTS_SUITE, PROACTIVE_EVENT_SCENARIOS, evaluateProactiveEvent, seedRows, type ProactiveEventScenario } from "../_shared/synthetic/proactiveEvents.ts";
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, x-client-info, apikey, content-type, x-synthetic-token" };
@@ -125,9 +127,55 @@ export async function listTxs(sb: any, userId: string, since: string) {
 }
 
 export async function cleanupTxs(sb: any, userId: string, since: string) {
+  // Pagamento de dívida da conversa (cenários L): devolve saldo e parcelas à dívida antes de apagar, senão a
+  // persona perde R$ 450 de dívida a cada rodada e o gabarito "debt:total" deixa de bater.
+  const { data: payments } = await sb.from("debt_payments")
+    .select("id,debt_id,amount_applied,amount,installments_covered").eq("user_id", userId).gte("created_at", since);
+  for (const p of (payments ?? []) as any[]) {
+    const { data: debt } = await sb.from("debts").select("outstanding_balance,installments_paid").eq("id", p.debt_id).eq("user_id", userId).maybeSingle();
+    if (debt) {
+      await sb.from("debts").update({
+        outstanding_balance: Number(debt.outstanding_balance ?? 0) + Number(p.amount_applied ?? p.amount ?? 0),
+        installments_paid: Math.max(0, Number(debt.installments_paid ?? 0) - Number(p.installments_covered ?? 0)),
+        status: "active",
+      }).eq("id", p.debt_id).eq("user_id", userId);
+    }
+    await sb.from("debt_payments").delete().eq("id", p.id).eq("user_id", userId);
+  }
   const { data } = await sb.from("transactions").delete().eq("user_id", userId).gte("created_at", since).select("id");
   await sb.from("pending_confirmations").delete().eq("user_id", userId);
   return data?.length ?? 0;
+}
+
+/**
+ * Acontecimento do Nino no meio de uma conversa sintética. `debt_reminder`: o mesmo rascunho que o lembrete de
+ * parcela deixa aberto em produção ("se já pagou, responda sim"), montado pela mesma regra (ação pronta + conta
+ * do pagamento). Nada é enviado: a mensagem entra só no histórico da conversa do usuário sandbox.
+ */
+export async function seedEvent(sb: any, userId: string, conv: any, kind: string) {
+  if (kind !== "debt_reminder") return { error: `evento_desconhecido:${kind}` };
+  const { data: debts } = await sb.from("debts").select("id,name,creditor,installment_amount,outstanding_balance,status")
+    .eq("user_id", userId).neq("status", "settled");
+  const debt = ((debts ?? []) as any[]).sort((a, b) => String(a.name).localeCompare(String(b.name), "pt-BR"))[0];
+  if (!debt) return { error: "persona_sem_divida" };
+  const evidence = { signals: [{ evidence: {
+    debt_id: debt.id, debt_name: debt.name, creditor: debt.creditor, installment_amount: Number(debt.installment_amount),
+    outstanding_balance: Number(debt.outstanding_balance), due_state: "overdue", days_until: -1, cycle_status: "unknown", cycle_paid_at: null,
+  } }] };
+  const account = await resolveDebtPaymentAccount(sb, { user_id: userId, debt_id: debt.id });
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+  const action = proposeActionFor({ kind: "debt_overdue", evidence }, today, { payment_account: account.kind === "one" ? account.account : null });
+  if (!action) return { error: "sem_acao_pronta" };
+  const { data: draftId, error } = await sb.rpc("agent_upsert_draft", {
+    p_user_id: userId, p_conversation_id: conv.conversation_id, p_kind: action.confirmation_kind,
+    p_payload: { ...action.payload, evidence_ref: { channel: "whatsapp", kind: "debt_overdue", version: action.version, synthetic: true } },
+    p_summary: action.summary, p_ttl_minutes: action.expires_hours * 60,
+  });
+  if (error || !draftId) return { error: `rascunho_falhou:${String(error?.message ?? "sem id").slice(0, 80)}` };
+  const value = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(debt.installment_amount));
+  const body = `Parcela de ${debt.name} venceu ontem\n\nSão ${value}. Se já pagou, me avisa aqui que eu registro na hora.\n\n${action.confirm_text}`;
+  await sb.from("conversation_messages").insert({ conversation_id: conv.conversation_id, user_id: userId, direction: "outbound", body_masked: body.slice(0, 500) });
+  return { body };
 }
 
 export { personaUser, paraphrase, generate };
@@ -224,7 +272,7 @@ export async function handle(req: Request, opts: HandlerOptions = {}): Promise<R
 
   if (action === "tick") {
     // A rotina agendada não espera a resposta: a fatia roda em segundo plano (`wait: true` aguarda, para teste).
-    const work = runJobTick(sb, { newConversation, runTurn, listTxs, cleanupTxs, personaUser, paraphrase, generate }, { budgetMs: Number(body.budget_ms ?? 100_000) });
+    const work = runJobTick(sb, { newConversation, runTurn, listTxs, cleanupTxs, seedEvent, personaUser, paraphrase, generate }, { budgetMs: Number(body.budget_ms ?? 100_000) });
     if (body.wait === true) return json(await work);
     (globalThis as any).EdgeRuntime?.waitUntil?.(work.catch(() => undefined));
     return json({ accepted: true });

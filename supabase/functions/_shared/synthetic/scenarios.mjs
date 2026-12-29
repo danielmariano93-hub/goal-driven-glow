@@ -28,6 +28,9 @@ const spendingCats = (c) => (c.p.spending_goals ?? []).map((g) => g.category);
 const lastCat = (c) => spendingCats(c).at(-1);
 const hasGoalMix = (c) => savingNames(c).length > 0 && spendingCats(c).length > 0;
 const withData = (c) => c.t["cnt:M1"] > 0;
+const hasDebt = (c) => (c.p.debts ?? []).length > 0;
+/** Dívida do lembrete sintético: a primeira por nome (a mesma que o semeador escolhe). */
+export const reminderDebt = (c) => [...(c.p.debts ?? [])].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))[0];
 const ALL = () => true;
 // Conselho de economia só tem base com movimento suficiente; com poucos dados "ainda não há evidência" é a resposta honesta.
 const enoughData = (c) => c.t["cnt:M1"] >= 15;
@@ -182,6 +185,12 @@ export const SCENARIOS = [
   { id: "K02", area: "contexto_conversa", level: 3, applies: hasGoalMix, turns: (c) => ["me dá um próximo passo pra uma das minhas metas", { text: lastCat(c), ifReply: WHICH_GOAL }], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c), if_single_turn: { kind: "contains", text_any: [...savingNames(c), ...spendingCats(c)] } }) },
   { id: "K03", area: "contexto_conversa", level: 3, applies: hasGoalMix, turns: (c) => ["como estão minhas metas?", { text: "pode fazer", ifReply: OFFER }, { text: lastCat(c).toLowerCase(), ifReply: WHICH_GOAL }], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c), if_offer_names: [...savingNames(c), ...spendingCats(c)] }) },
   { id: "K04", area: "contexto_conversa", level: 3, applies: hasGoalMix, turns: (c) => [`como tá a meta de ${lastCat(c).toLowerCase()}?`, "e o que eu faço pra cumprir essa meta?"], expect: (c) => ({ kind: "contains", text: [lastCat(c)], forbid_text: savingNames(c) }) },
+  // ---------- Lembrete de parcela com "responda sim" (incidente de 28/12/2026) ----------
+  // O lembrete abre um rascunho de pagamento; o "sim" tem de registrar (antes falhava sem conta), e contar que pagou
+  // pelo nome ou por "essa parcela" tem de achar a dívida do lembrete (antes perguntava "qual dívida?").
+  { id: "L01", area: "registro_divida", level: 2, applies: hasDebt, only: ["endividada"], turns: () => [{ event: "debt_reminder" }, { text: "sim" }], expect: (c) => ({ kind: "registration", tx: { type: "expense", amount: reminderDebt(c)?.installment_amount ?? 0, day: 0 }, exactly: 1 }) },
+  { id: "L02", area: "registro_divida", level: 3, applies: hasDebt, only: ["endividada"], turns: (c) => [{ event: "debt_reminder" }, `paguei a parcela do ${String(reminderDebt(c)?.name ?? "").toLowerCase()} hoje`, YES], expect: (c) => ({ kind: "registration", tx: { type: "expense", amount: reminderDebt(c)?.installment_amount ?? 0, day: 0 }, exactly: 1 }) },
+  { id: "L03", area: "registro_divida", level: 3, applies: hasDebt, only: ["endividada"], turns: () => [{ event: "debt_reminder" }, "já paguei essa parcela", YES], expect: (c) => ({ kind: "registration", tx: { type: "expense", amount: reminderDebt(c)?.installment_amount ?? 0, day: 0 }, exactly: 1 }) },
   { id: "K05", area: "contexto_conversa", level: 3, applies: (c) => spendingCats(c).length > 1 && savingNames(c).length > 0, turns: (c) => [`qual o próximo passo pra meta de ${lastCat(c).toLowerCase()}?`, `e para ${spendingCats(c)[0].toLowerCase()}?`], expect: (c) => ({ kind: "contains", text: [spendingCats(c)[0]], forbid_text: savingNames(c) }) },
   // ---------- Conjunto de perguntas novas (held-out) ----------
   // REGRA: estes cenários medem o Nino em frases que NUNCA serviram para criar regra. Não se corrige o Nino para uma frase

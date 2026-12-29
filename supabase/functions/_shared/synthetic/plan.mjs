@@ -130,6 +130,15 @@ export async function executeConversation({ desc, ref, io, gov, scenarios }) {
   // uma conversa de 3,6 s de Nino aparecia como 44 s.
   let prev = "", degradedTurns = 0, backupTurns = 0, ninoMs = 0, tokens = 0, varied = false;
   for (const turn of sc.turns(c.ctx)) {
+    // Acontecimento do Nino no meio da conversa (ex.: o lembrete da parcela com "responda sim"): o próprio
+    // sistema manda a mensagem e deixa o rascunho aberto, como em produção. Não é fala da pessoa.
+    if (turn && typeof turn === "object" && turn.event) {
+      if (!io.event) return { ...base, verdict: "INFRA", why: `sem suporte ao acontecimento ${turn.event}`, layers: {}, turns: sent, replies };
+      const ev = await io.event(desc.persona_id, conv, turn.event);
+      if (!ev?.body) return { ...base, verdict: "INFRA", why: `acontecimento ${turn.event} não semeado: ${ev?.error ?? "sem detalhe"}`, layers: {}, turns: sent, replies };
+      prev = String(ev.body);
+      continue;
+    }
     const item = typeof turn === "string" ? { text: turn, style: true } : { ...turn, style: false };
     if (item.ifReply && !item.ifReply.test(prev)) continue;
     let text = item.style ? applyStyle(item.text, desc.style, `${desc.persona_id}:${sc.id}:${desc.rep}`) : item.text;

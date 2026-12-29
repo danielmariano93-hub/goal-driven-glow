@@ -181,10 +181,18 @@ function labelsFromResult(toolName: string, result: unknown): string[] {
   }
   if (tool === "get_debt_status") {
     const facts = (r.facts ?? {}) as Record<string, any>;
-    // DebtStatus intentionally exposes the debt the user actually saw in the
-    // headline (worst overdue first, otherwise next due). Publishing exactly
-    // that label lets "essa dívida" bind to a real owned debt on the next turn.
-    const visible = facts.worst?.name ?? facts.next_due?.name ?? null;
+    // Uma dívida só (escopo aplicado ou só uma ativa): é ela que a pessoa viu.
+    const scoped = (r.applied_reference_scope as Record<string, unknown> | null | undefined)?.entity_labels;
+    if (Array.isArray(scoped) && scoped.length) return uniqueLabels(scoped);
+    // Visão de TODAS as dívidas (total, situação geral): a pessoa viu o conjunto.
+    // Publicar só a "mais crítica" fazia "e quanto deu ela?" responder o saldo de
+    // uma dívida no lugar do total que acabou de ser perguntado.
+    const shown = (Array.isArray(r.breakdown) ? r.breakdown : [])
+      .filter((row: any) => row?.situation !== "quitada")
+      .map((row: any) => String(row?.name ?? "").trim())
+      .filter(Boolean);
+    if (shown.length > 1) return uniqueLabels(shown);
+    const visible = facts.worst?.name ?? facts.next_due?.name ?? shown[0] ?? null;
     return visible ? uniqueLabels([visible]) : [];
   }
   if (tool === "compare_periods" || tool === "compare_to_monthly_average") {
@@ -417,6 +425,45 @@ export function captureReferenceObjects(
   return refs.slice(-4);
 }
 
+/**
+ * Rascunho aberto na conversa (ex.: o lembrete de parcela que oferece "responda sim") é
+ * assunto vivo: "paguei a parcela", "essa dívida", "ela" apontam para ele. O lembrete não
+ * passa por ferramenta de leitura, então sem isto a referência ficava vazia e o Nino
+ * perguntava "qual dívida?" logo depois de ter citado a dívida.
+ */
+export function referenceFromOpenDraft(args: {
+  draft_id: string;
+  target: ReferenceObject["target"];
+  label: string;
+  created_at: string;
+  expires_at: string;
+}): ReferenceObject | null {
+  const label = String(args.label ?? "").trim();
+  if (!label) return null;
+  return {
+    id: `draft:${args.draft_id}`,
+    type: "entity",
+    target: args.target,
+    entity_labels: [label],
+    topic_id: null,
+    created_at: args.created_at,
+    expires_at: args.expires_at,
+    turns_remaining: REFERENCE_MAX_TURNS,
+    status: "active",
+    source: { tool_name: "pending_confirmation", query_id: null },
+  };
+}
+
+/** Junta a referência do rascunho aberto às da conversa, sem duplicar o mesmo alvo e rótulo. */
+export function withOpenDraftReference(refs: ReferenceObject[] | null | undefined, draftRef: ReferenceObject | null): ReferenceObject[] {
+  const list = [...(refs ?? [])];
+  if (!draftRef) return list;
+  const label = normalized(draftRef.entity_labels[0] ?? "");
+  const already = list.some((ref) => ref.status === "active" && ref.target === draftRef.target
+    && ref.entity_labels.some((l) => normalized(l) === label));
+  return already ? list : [...list, draftRef];
+}
+
 export function advanceReferences(
   refs: ReferenceObject[] | null | undefined,
   now: Date = new Date(),
@@ -487,6 +534,18 @@ export function resolveStructuredReference(
     const selected = preferred
       ? chosen.entity_labels.find((label) => normalized(label) === preferred) ?? null
       : null;
+    // Dívidas exibidas como CONJUNTO (o total de todas): um pronome solto ("ela")
+    // não escolhe uma delas em silêncio. Fica o conjunto; leitura mostra o total e
+    // cada dívida, e escrita (pagar) pergunta qual.
+    if (!selected && chosen.target === "debt" && chosen.entity_labels.length > 1) {
+      return {
+        status: "resolved",
+        reference_id: chosen.id,
+        target: chosen.target,
+        entity_labels: chosen.entity_labels,
+        reason: "reference_store_debt_set",
+      };
+    }
     return {
       status: "resolved",
       reference_id: chosen.id,

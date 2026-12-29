@@ -37,6 +37,7 @@ export * from "./incomeProjection.ts";
 export * from "./civilDate.ts";
 export * from "./commitmentAgenda.ts";
 export * from "./debtStatus.ts";
+export * from "./debtPayoffOrder.ts";
 export * from "./categoryProjection.ts";
 export * from "./donationGoal.ts";
 export * from "./metrics.ts";

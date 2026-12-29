@@ -19,7 +19,7 @@ export type ConfirmOutcome = {
   ok: boolean;
   /** Texto final pronto para o canal (recibo, idempotência ou falha honesta). */
   reply: string;
-  reply_kind: "receipt" | "info" | "expired";
+  reply_kind: "receipt" | "info" | "expired" | "question";
   receipt: ActionReceipt | null;
   execution: ConfirmationExecution | null;
   error: string | null;
@@ -85,6 +85,17 @@ export async function confirmAndBuildReceipt(
 
   if (!execution.ok) {
     const expired = execution.error === "expired" || String(execution.error ?? "").includes("expired");
+    if (execution.error === "account_ambiguous" || execution.error === "account_not_found") {
+      const names = ((execution.result as any)?.accounts ?? []).map((a: any) => String(a?.name ?? "")).filter(Boolean).slice(0, 5);
+      return {
+        ok: false,
+        reply: names.length
+          ? `Ainda não registrei: preciso saber de qual conta saiu esse pagamento (${names.join(", ")}). Me diga, por exemplo: "paguei pela ${names[0]}".`
+          : "Ainda não registrei: não encontrei uma conta ativa para lançar esse pagamento. Cadastre a conta no app e me avise.",
+        reply_kind: "question",
+        receipt: null, execution, error: execution.error, proven: false,
+      };
+    }
     return {
       ok: false,
       reply: expired

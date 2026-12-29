@@ -8,6 +8,7 @@
 import type { TurnSpecV3, SemanticTaskV3 } from "./TurnSpecV3.ts";
 import { resolvePeriodExpressionV3 } from "./TemporalContractV3.ts";
 import { parseAmountInWords } from "../amountWords.ts";
+import { oneEditAway } from "../../text/wordTypos.ts";
 
 export type SemanticSignatureV3 = {
   kind: TurnSpecV3["kind"];
@@ -196,7 +197,10 @@ export function sameMerchantName(a: string, b: string): boolean {
   if (!x || !y) return false;
   if (x === y) return true;
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
-  return short.length >= 3 && long.includes(short);
+  if (short.length >= 3 && long.includes(short)) return true;
+  // Uma letra trocada, faltando, sobrando ou invertida ("faarmácia" x "farmácia"): uma leitura copiou o erro de
+  // digitação e a outra corrigiu. Nomes curtos ficam de fora, porque neles uma letra muda o estabelecimento.
+  return short.length >= 5 && oneEditAway(x, y);
 }
 
 /**

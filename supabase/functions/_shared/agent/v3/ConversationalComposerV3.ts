@@ -13,6 +13,7 @@
 // deno-lint-ignore-file no-explicit-any
 
 import { callStructuredFunction } from "../../ai-structured.ts";
+import { FIRST_PERSON_WRITE_CLAIM } from "../core/WriteClaimGuard.ts";
 import { resolveAiProvider, type AiProviderConfig } from "../../ai-runtime.ts";
 import { BANNED_WORDS } from "../../copy/ninoVoice.ts";
 import { citedNumbers, matchesEvidence } from "../narrative/NarrativeGuard.ts";
@@ -311,7 +312,7 @@ const PROVIDER_OR_INTERNAL = [
   /\bbanco de dados\b/i, /\bjson\b/i, /\bruntime\b/i,
 ];
 const MORAL = [/\bvocê (gastou|torrou) demais\b/i, /\birresponsáve/i, /\bfalta de (disciplina|controle)\b/i, /\bdevia ter\b/i];
-const FALSE_ACTION = [/\b(registrei|anotei|lancei|agendei|salvei|cadastrei|alterei|exclu[íi])\b/i];
+const FALSE_ACTION = [FIRST_PERSON_WRITE_CLAIM];
 
 // Oferta final de uma ação que o Nino não executa (rodada de 16/12: ~1 em 5 respostas sintéticas terminava em
 // "Quer que eu registre um lembrete diário desse limite?" ou "Quer que eu agende o débito automático?"). Um "sim" a

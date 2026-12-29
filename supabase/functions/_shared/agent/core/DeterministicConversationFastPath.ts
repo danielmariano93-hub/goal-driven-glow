@@ -87,7 +87,7 @@ function actionContract(args: {
 
 function readContract(args: {
   text: string;
-  metric: "expense_amount" | "income_amount" | "balance" | "net_worth" | "debt_balance" | "goal_progress" | "future_installments" | "financial_health";
+  metric: "expense_amount" | "income_amount" | "balance" | "net_worth" | "debt_balance" | "debt_priority" | "goal_progress" | "future_installments" | "financial_health";
   operation?: "value" | "sum" | "rank" | "breakdown" | "compare" | "trend" | "forecast" | "explain";
   groupBy?: Array<"category" | "merchant" | "card" | "account" | "month" | "weekday">;
   filters?: Array<{ field: "category" | "merchant" | "card" | "account" | "payment_method"; value: string }>;
@@ -180,6 +180,12 @@ function debtFastPath(input: DeterministicFastPathInput): CanonicalConversationT
   const money = amounts(text)[0] ?? null;
   const debtName = namedAfter(text, /d[ií]vida\s+(?:do|da|com)\s+(.+?)(?:\s+(?:inteira|inteiro|toda|todo|hoje))?[?.!]*$/i);
   const anaphora = /\b(?:essa|dessa|nessa|nesta|aquela|dela|nela|ela|nele)\b/i.test(text) && activeReference(input.memory, "debt");
+
+  // "Qual dívida eu pago primeiro?", "por qual dívida começo?": ordem para quitar (leitura), nunca um pagamento.
+  if (/\bdividas?\b/.test(t) && /\b(?:primeiro|primeira|antes|priorizar|prioridade|comec\w*|urgente)\b/.test(t)
+    && /\b(?:qual|quais|por\s+qual|por\s+onde|que)\b/.test(t) && money == null) {
+    return readContract({ text, metric: "debt_priority", inherit: false, reference: null });
+  }
 
   if (/\b(?:quita|quitar|quitei)\b/.test(t) && /\bdivida\b/.test(t)) {
     if (!debtName && !anaphora) return null;

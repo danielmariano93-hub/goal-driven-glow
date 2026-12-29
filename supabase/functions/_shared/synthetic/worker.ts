@@ -16,6 +16,8 @@ export type WorkerDeps = {
   runTurn: (sb: any, userId: string, conversationId: string, phone: string, text: string) => Promise<any>;
   listTxs: (sb: any, userId: string, since: string) => Promise<any[]>;
   cleanupTxs: (sb: any, userId: string, since: string) => Promise<number>;
+  /** Acontecimento do Nino dentro da conversa (lembrete com rascunho aberto). Sem ele, cenários com evento dão INFRA. */
+  seedEvent?: (sb: any, userId: string, conv: any, kind: string) => Promise<{ body?: string; error?: string }>;
   personaUser: (sb: any, persona: string) => Promise<string | null>;
   paraphrase: (body: any) => Promise<{ variants?: string[] }>;
   /** Pedido livre à IA (cria as hipóteses do dia). Sem ele, a rodada segue só com os cenários existentes. */
@@ -240,6 +242,7 @@ export async function runJobTick(sb: any, deps: WorkerDeps, opts: { budgetMs?: n
       turn: async (persona: string, conv: any, text: string) => deps.runTurn(sb, await userOf(persona), conv.conversation_id, conv.phone, text),
       txs: async (persona: string, since: string) => deps.listTxs(sb, await userOf(persona), since),
       cleanup: async (persona: string, since: string) => deps.cleanupTxs(sb, await userOf(persona), since),
+      event: deps.seedEvent ? async (persona: string, conv: any, kind: string) => deps.seedEvent!(sb, await userOf(persona), conv, kind) : undefined,
       paraphrase: cfg.llm ? async (text: string, c: any) => ((await deps.paraphrase({ text, style: String(c.style), count: 1 })).variants ?? [])[0] ?? null : undefined,
     };
     const lanes = Math.max(1, Math.min(4, Number(settings?.lanes ?? 2)));

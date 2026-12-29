@@ -75,6 +75,44 @@ function bindGroundedWriteReference(
   return turn;
 }
 
+// Pronomes e demonstrativos: só estes dependem da conversa. Um NOME ("celular", "parcela do
+// celular") se resolve pelo nome, contra os itens da pessoa, mesmo quando o intérprete o
+// marcou como referência.
+const ANAPHORA_RX = /\b(?:ess[ae]s?|dess[ae]s?|ness[ae]s?|est[ae]s?|dest[ae]s?|aquel[ae]s?|daquel[ae]s?|naquel[ae]s?|el[ae]s?|del[ae]s?|nel[ae]s?|isso|disso|isto|disto|mesm[ao]s?|anterior|ultim[ao])\b/;
+const NAME_FILLER_RX = /\b(?:a|o|as|os|da|do|das|dos|de|na|no|em|minha|meu|parcela|parcelas|divida|dividas|pagamento|conta|meta|categoria)\b/g;
+
+function plain(value: unknown): string {
+  return String(value ?? "").toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ").trim();
+}
+
+/** Nome do item numa referência de escrita, ou null se a expressão é um pronome/demonstrativo. */
+export function namedEntityFromExpression(expression: unknown): string | null {
+  const text = plain(expression);
+  if (!text || ANAPHORA_RX.test(text)) return null;
+  const name = text.replace(NAME_FILLER_RX, " ").replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim();
+  return name.length >= 3 ? name : null;
+}
+
+function namedWriteReference(turn: CanonicalConversationTurnContract): GroundedTurn | null {
+  if (turn.mode !== "write" || !turn.action || !turn.reference) return null;
+  const target = turn.reference.target;
+  const slot = target ? WRITE_REFERENCE_SLOT[target] : undefined;
+  if (!slot) return null;
+  const current = turn.action.slots?.[slot];
+  if (current != null && String(current).trim()) return null;
+  const name = namedEntityFromExpression(turn.reference.expression);
+  if (!name) return null;
+  turn.action.slots[slot] = name;
+  return {
+    turn,
+    // Sem rótulo de conjunto: quem resolve o nome é a ferramenta de escrita, que pergunta
+    // se houver mais de um item com esse nome e diz quando não encontra nenhum.
+    reference: { status: "resolved", reference_id: null, target, entity_labels: [], reason: "named_entity_lookup" },
+    ok: true,
+    clarification: null,
+  };
+}
+
 export function groundTurnContract(
   turn: CanonicalConversationTurnContract,
   memory: ConversationMemory | null,
@@ -104,6 +142,8 @@ export function groundTurnContract(
     return { turn, reference: grounded, ok: true, clarification: null };
   }
   if (grounded.status !== "resolved") {
+    const named = namedWriteReference(turn);
+    if (named) return named;
     return {
       turn,
       reference: grounded,
@@ -152,6 +192,9 @@ export function applyGroundedReferenceScope(
   }
   if (grounded.target === "debt" && tool === "get_debt_status" && grounded.entity_labels.length === 1) {
     return { ...args, debt_name: grounded.entity_labels[0] };
+  }
+  if (grounded.target === "debt" && tool === "get_debt_status" && grounded.entity_labels.length > 1) {
+    return { ...args, debt_names: [...grounded.entity_labels] };
   }
   return args;
 }
