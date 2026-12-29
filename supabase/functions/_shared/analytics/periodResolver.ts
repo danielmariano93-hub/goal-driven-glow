@@ -385,8 +385,13 @@ export function resolveTimeAspectPt(text: string, now: Date = new Date()): Resol
     };
   }
 
+  // Mês nomeado + verbo no passado ("quanto gastei com mercado em novembro? tô gastando mais que ganho todo mês"):
+  // a pergunta é o total daquele mês. O "todo mês" de uma frase solta ao lado não transforma o pedido em hábito;
+  // antes virava a mediana de 6 meses apresentada como se fosse novembro (rodada de 29/12, Q17).
+  const namedPastMonth = explicitPeriod?.kind === "month" && explicitPeriod.complete && FACTUAL_MONTHLY_VERB_RX.test(t);
+
   // Hábito: "por mês", "normalmente", "costumo". Sempre meses fechados.
-  if (HABITUAL_RX.test(t) || (MEDIAN_RX.test(t) && !explicitPeriod)) {
+  if ((HABITUAL_RX.test(t) && !namedPastMonth) || (MEDIAN_RX.test(t) && !explicitPeriod)) {
     const n = HABITUAL_WINDOW_MONTHS;
     const w = lastCompleteMonths(n, now);
     const wantsMean = MEAN_RX.test(t) && !MEDIAN_RX.test(t);
