@@ -88,13 +88,29 @@ function amountsIn(norm: string): number[] {
   return out;
 }
 
+/** Verbos que dizem "paguei"; uma letra trocada, faltando, sobrando ou invertida ainda é o mesmo verbo. */
+const PAID_VERBS = ["paguei", "quitei"] as const;
+/** Formas reais do verbo que ficam a uma letra de "paguei"/"quitei" e NÃO dizem que pagou ("pague", "quite"). */
+const NOT_PAID_FORMS = new Set(["pague", "paguem", "pagues", "quite", "quitem", "quites"]);
+
+/**
+ * "já pauei essa parcela", "pagei", "pgauei" → "paguei" (rodada de 28/12: o único caso do lembrete que ainda falhava).
+ * Usa a mesma régua de um erro de digitação do resto do Nino (wordTypos.oneEditAway), só no verbo de pagamento.
+ */
+export function fixPaidVerbTypos(norm: string): string {
+  return norm.split(" ").map((w) => {
+    if (w.length < 5 || w.length > 7 || NOT_PAID_FORMS.has(w)) return w;
+    return PAID_VERBS.find((v) => oneEditAway(w, v)) ?? w;
+  }).join(" ");
+}
+
 /** Conservador de propósito: só grava sem novo "sim" quando a frase não deixa dúvida sobre qual pagamento é. */
 export function classifyProposalFollowUp(input: ProposalFollowUpInput): ProposalFollowUp {
   if (input.kind !== "debt_payment") return "unrelated";
   const raw = String(input.text ?? "");
   if (raw.includes("?")) return "unrelated";
   // normalizeConfirmationText tira vírgula e ponto: "450,00" vira "450 00", lido como 450.00 em amountsIn.
-  const norm = normalizeConfirmationText(raw);
+  const norm = fixPaidVerbTypos(normalizeConfirmationText(raw));
   if (!norm || !PAID_ASSERTION.test(norm)) return "unrelated";
   if (NEGATED.test(norm) || QUESTION_OR_FUTURE.test(norm) || OTHER_DAY.test(norm)) return "unrelated";
 
