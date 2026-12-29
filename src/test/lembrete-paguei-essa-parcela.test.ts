@@ -4,7 +4,7 @@
 // o gasto". Causa: o fast path de confirmação tratava qualquer frase que não fosse "sim"/"não" como outro assunto e
 // EXPIRAVA o rascunho do aviso, justamente quando a pessoa fazia o que o aviso pediu ("se já pagou, me avisa").
 import { describe, expect, it } from "vitest";
-import { classifyProposalFollowUp, mentionsName } from "../../supabase/functions/_shared/agent/core/ProposalFollowUp";
+import { classifyProposalFollowUp, fixPaidVerbTypos, mentionsName } from "../../supabase/functions/_shared/agent/core/ProposalFollowUp";
 import { proposalRecheckQuestion, runConfirmationFastPath } from "../../supabase/functions/_shared/agent/core/ConfirmationFastPath";
 import { SCENARIOS } from "../../supabase/functions/_shared/synthetic/scenarios.mjs";
 
@@ -29,6 +29,10 @@ describe("a frase que conta que pagou a parcela do aviso confirma o rascunho do 
     "paguei os 450",
     "paguei R$ 450,00 do empréstimo pessoal",
     "paguei a parcela do empréstimo pesoal", // erro de digitação no nome
+    "já pauei essa parcela",                  // erro de digitação no verbo (bateria de 28/12, estilo "erros")
+    "ja pagei",
+    "pgauei a parcela do empréstimo pessoal",
+    "já quitie essa parcela",
   ])("%s → confirma", (text) => {
     expect(follow(text)).toBe("confirm");
   });
@@ -52,6 +56,8 @@ describe("a frase que conta que pagou a parcela do aviso confirma o rascunho do 
     "quanto eu paguei esse mês",
     "sim",                                       // é do vocabulário de confirmação, não daqui
     "gastei 60 na farmácia",
+    "pague essa parcela",                        // forma real do verbo que não diz que pagou
+    "já pauei o aluguel",                        // verbo com erro, mas outra coisa sem pista de parcela
   ])("%s → não é resposta ao aviso", (text) => {
     expect(follow(text)).toBe("unrelated");
   });
@@ -171,5 +177,14 @@ describe("a rota V2 leva a resposta ao aviso até o fast path", () => {
   });
   it("o caminho legado (AgentCore) roda o fast path de confirmação", () => {
     expect(readFileSync("supabase/functions/_shared/agent/core/AgentCore.ts", "utf8")).toMatch(/runConfirmationFastPath\(sb,/);
+  });
+});
+
+describe("erro de digitação só no verbo de pagamento", () => {
+  it("corrige o verbo e deixa o resto da frase como está", () => {
+    expect(fixPaidVerbTypos("ja pauei essa parcela")).toBe("ja paguei essa parcela");
+    expect(fixPaidVerbTypos("pague essa parcela")).toBe("pague essa parcela");
+    expect(fixPaidVerbTypos("quero pagar a parcela")).toBe("quero pagar a parcela");
+    expect(fixPaidVerbTypos("ja pagou")).toBe("ja pagou");
   });
 });
