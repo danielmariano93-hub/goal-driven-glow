@@ -138,7 +138,29 @@ export function coherentOperation(operation: string, groupBy: readonly string[])
   return operation;
 }
 
-function financialQuery(task: FinancialQueryTaskV3, now: Date): FinancialReadSemanticQuery | null {
+/**
+ * Leituras que o intérprete monta com uma métrica que não aceita aquele recorte, mas cujo sentido é claro.
+ * Antes o turno falhava com "ainda não consigo" (rodadas de 29 e 30/12/2026):
+ *  - "quanto ainda consigo gastar com Alimentação até o fim do mês" = spendable_amount + categoria. O que sobra
+ *    do mês não tem recorte por categoria; o limite de gasto de UMA categoria é a meta de gasto dela
+ *    (goal_progress + categoria), a mesma leitura de "quanto ainda posso gastar de lazer na meta".
+ *  - "como estou esse mês comparado com o mesmo período do mês anterior" = financial_health + compare. O veredito
+ *    de saúde não compara períodos; a comparação do mês é a do gasto (expense_amount + compare).
+ *    Outras operações de saúde (tendência, explicação) são o próprio veredito (value).
+ */
+export function executableFinancialShape(task: Pick<FinancialQueryTaskV3, "metric" | "operation" | "filters" | "group_by">): {
+  metric: FinancialQueryTaskV3["metric"];
+  operation: FinancialQueryTaskV3["operation"];
+} {
+  const onlyOneCategory = task.filters.length === 1 && task.filters[0].field === "category" && !task.group_by.length;
+  if (task.metric === "spendable_amount" && onlyOneCategory) return { metric: "goal_progress" as FinancialQueryTaskV3["metric"], operation: "value" };
+  if (task.metric === "financial_health" && task.operation === "compare") return { metric: "expense_amount", operation: "compare" };
+  if (task.metric === "financial_health" && task.operation !== "value") return { metric: "financial_health", operation: "value" };
+  return { metric: task.metric, operation: task.operation };
+}
+
+function financialQuery(rawTask: FinancialQueryTaskV3, now: Date): FinancialReadSemanticQuery | null {
+  const task = { ...rawTask, ...executableFinancialShape(rawTask) } as FinancialQueryTaskV3;
   const comparison = task.comparison;
   const baselineExpression = comparison?.baseline.kind === "period"
     ? canonicalPeriod(comparison.baseline.period, now)
