@@ -116,26 +116,35 @@ function namedWriteReference(turn: CanonicalConversationTurnContract): GroundedT
 
 
 /**
- * Leitura de metas com referência genérica ("como está minha meta?") e nenhuma meta em foco: em vez de
- * perguntar "qual meta?", mostra a visão das metas da pessoa (uma só aparece sozinha; várias, todas).
- * Rodada de 28/12/2026: a pergunta voltava "Quando você diz “minha meta”, qual meta você quer dizer?".
+ * Leitura de metas com referência genérica ("como está minha meta?"). "Minha meta" não aponta para nada da
+ * conversa: aponta para as metas da pessoa. Então:
+ *  - se o próprio pedido já nomeia a meta (o intérprete leu "meta de Lazer" pelo histórico), lê essa meta;
+ *  - senão, mostra a visão das metas (uma só aparece sozinha; várias, todas).
+ * Nunca pergunta "qual meta?". Rodadas de 28 e 30/12/2026: a pergunta voltava "Quando você diz “minha meta”,
+ * qual meta você quer dizer?", inclusive com a meta de Lazer já no pedido.
  */
-function ownedGoalsOverview(turn: CanonicalConversationTurnContract): GroundedTurn | null {
+function ownedGoalReference(turn: CanonicalConversationTurnContract): GroundedTurn | null {
   if (turn.mode !== "read" || turn.reference?.target !== "goal") return null;
   if (!isOwnedGoalsExpression(turn.reference.expression)) return null;
-  if (turn.focus.goal && String(turn.focus.goal).trim() && !isOwnedGoalsExpression(turn.focus.goal)) return null;
   const queries = turn.financial_read?.queries ?? [];
-  const ownedOnly = (q: (typeof queries)[number]) => q.filters.every((f) => f.field === "category" && isOwnedGoalsExpression(f.value));
-  if (!queries.length || !queries.every((q) => q.metric === "goal_progress" && ownedOnly(q))) return null;
+  if (!queries.length || !queries.every((q) => q.metric === "goal_progress")) return null;
+  const isOwned = (value: unknown) => isOwnedGoalsExpression(value);
+  const focusGoal = String(turn.focus.goal ?? "").trim();
+  const namedFilters = queries.flatMap((q) => q.filters).filter((f) => !(f.field === "category" && isOwned(f.value)));
+  const named = (focusGoal && !isOwned(focusGoal)) || namedFilters.length > 0;
+  const cleanQueries = queries.map((q) => ({ ...q, filters: q.filters.filter((f) => !(f.field === "category" && isOwned(f.value))) }));
   return {
     turn: {
       ...turn,
       reference: null,
-      focus: { ...turn.focus, goal: null },
+      focus: { ...turn.focus, goal: named ? turn.focus.goal : null },
       resolution: { ...turn.resolution, reference: "not_applicable" },
-      financial_read: turn.financial_read ? { ...turn.financial_read, queries: queries.map((q) => ({ ...q, filters: [] })) } : null,
+      financial_read: turn.financial_read ? { ...turn.financial_read, queries: cleanQueries } : null,
     },
-    reference: { status: "resolved", reference_id: null, target: "goal", entity_labels: [], reason: "owned_goals_overview" },
+    reference: {
+      status: "resolved", reference_id: null, target: "goal", entity_labels: [],
+      reason: named ? "owned_goal_named_in_turn" : "owned_goals_overview",
+    },
     ok: true,
     clarification: null,
   };
@@ -172,7 +181,7 @@ export function groundTurnContract(
   if (grounded.status !== "resolved") {
     const named = namedWriteReference(turn);
     if (named) return named;
-    const owned = ownedGoalsOverview(turn);
+    const owned = ownedGoalReference(turn);
     if (owned) return owned;
     return {
       turn,

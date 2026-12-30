@@ -46,6 +46,24 @@ describe("\"como está minha meta?\" sem meta em foco", () => {
   it("meta de gasto de uma categoria mantém o filtro (não vira visão geral)", () => {
     const g = groundTurnContract(goalRead("minha meta", { filters: [{ field: "category", op: "eq", value: "Lazer" }] }), empty);
     expect(g.reference.reason).not.toBe("owned_goals_overview");
+    expect(g.turn.financial_read?.queries[0].filters).toEqual([{ field: "category", op: "eq", value: "Lazer" }]);
+  });
+
+  // Rodada de 30/12 (gastador_lazer): o pedido já dizia "Como está a meta de Lazer?" (foco Lazer, lido do
+  // histórico), com a referência "minha meta"; a checagem ainda perguntava qual meta.
+  it("pedido que já nomeia a meta lê essa meta, sem perguntar", () => {
+    const g = groundTurnContract(goalRead("minha meta", { goal: "Lazer", filters: [{ field: "category", op: "eq", value: "Lazer" }] }), empty);
+    expect(g.ok).toBe(true);
+    expect(g.clarification).toBeNull();
+    expect(g.reference.reason).toBe("owned_goal_named_in_turn");
+    expect(g.turn.reference).toBeNull();
+    expect(g.turn.focus.goal).toBe("Lazer");
+    expect(g.turn.financial_read?.queries[0].filters).toEqual([{ field: "category", op: "eq", value: "Lazer" }]);
+  });
+
+  it("a execução usa o contrato que a checagem devolveu", () => {
+    const src = readFileSync("supabase/functions/_shared/agent/core/AgentCoreV2.ts", "utf8");
+    expect(src).toContain("if (groundedTurn.ok) contract = groundedTurn.turn;");
   });
 
   it("o interpretador tem a regra para \"como está minha meta?\" sem nome", () => {

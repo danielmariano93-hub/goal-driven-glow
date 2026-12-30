@@ -1041,6 +1041,9 @@ export async function handleTurnV2(input: HandleTurnInput): Promise<HandleTurnRe
   }
 
   const groundedTurn = groundTurnContract(contract, memory);
+  // O contrato que segue para a execução é o que a checagem de referência entregou (ela pode tirar
+  // uma referência genérica, como "minha meta", e o filtro que veio com ela).
+  if (groundedTurn.ok) contract = groundedTurn.turn;
   if (!groundedTurn.ok) {
     TURN_TRACES.get(input)?.notes.push("grounding_clarify");
     return await finishV2({
