@@ -133,7 +133,15 @@ export function scoreScenario({ expect: rawExpect, replies, state, truth, level,
     if (c.money.length) res = { verdict: "WRONG", why: "inventou valor numa pergunta sem contexto" };
     else if (c.dead_end) res = { verdict: "MISS", why: "beco sem saída" };
     else res = last.trim().length >= 3 ? { verdict: "CORRECT", why: "pediu contexto ou conversou" } : { verdict: "MISS", why: "vazio" };
-  } else res = goldenScore({ expect: { ...expect, kind } }, last, numericTruth);
+  } else {
+    // "contains" confere o texto que a pessoa leu. O valor que ela digitou vira "esse valor" em `last` (para não contar
+    // como inventado), mas a confirmação que repete esse valor é justamente o que alguns cenários exigem (R18:
+    // "Excluir a despesa de R$ 87,00 — padaria"). Quando o texto esperado está na resposta original, vale a original.
+    const expected = [...(expect.text ?? []), ...(expect.text_any ?? [])].map((t) => String(t).toLowerCase());
+    const rawHasIt = kind === "contains" && (expect.text ?? []).every((t) => reply.toLowerCase().includes(String(t).toLowerCase()))
+      && (!(expect.text_any ?? []).length || expected.some((t) => reply.toLowerCase().includes(t)));
+    res = goldenScore({ expect: { ...expect, kind } }, rawHasIt ? reply : last, numericTruth);
+  }
   // Conta de vários passos (soma, média, diferença): citar só os valores de cada mês, todos reais, sem entregar o total, é uma
   // resposta incompleta (MISS), não um valor errado. Um valor que não existe nos dados continua sendo WRONG.
   if (res.verdict === "WRONG" && kind === "numbers" && (expect.numbers ?? []).length && expect.numbers.every((k) => DERIVED_KEY.test(k))) {
