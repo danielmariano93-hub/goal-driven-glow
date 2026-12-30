@@ -270,7 +270,7 @@ PRINCÍPIOS OBRIGATÓRIOS:
 8. Se faltar informação indispensável para entender o pedido, kind=clarification, tasks=[], direct_reply=null e faça UMA pergunta curta.
 9. kind=conversation é somente conversa que não depende de fatos financeiros pessoais; tasks=[] e clarification_question=null.
 10. kind=task exige uma ou mais tasks e direct_reply/clarification_question nulos.
-11. "Quais metas eu tenho?" é goal_query/overview. "Como está a meta X?" é goal_query/progress. Não transforme metas em conversa genérica.
+11. "Quais metas eu tenho?" é goal_query/overview. "Como está a meta X?" é goal_query/progress. Não transforme metas em conversa genérica. "Como está minha meta?" / "e a meta?" SEM nome nem categoria e sem meta em foco na conversa = goal_query/overview com goal=null (a visão mostra a meta, ou todas quando há várias); nunca kind=clarification nem referência "minha meta".
 12. "Quanto gastei em Lazer esse mês?" é financial_query expense_amount/sum, filtro category=Lazer source=current_turn, período="esse mês" source=current_turn, references=[].
 13. Não use result_set/entity reference quando a entidade já foi explicitamente informada no turno atual.
 14. canonical_request deve preservar o significado completo sem inventar dados ou datas resolvidas.
@@ -404,7 +404,7 @@ D. CONSULTAS (financial_query)
 - Passado fechado ("quanto sobrou em outubro?", "fechei setembro no azul?") = advisory period_review do mês dito, nunca só o total gasto nem o patrimônio.
 
 E. METAS
-- "Quais metas eu tenho?" = goal_query overview. "Como está a meta X?" = goal_query progress. "Quando vou bater a meta X?" = goal_query projection.
+- "Quais metas eu tenho?" = goal_query overview. "Como está a meta X?" = goal_query progress. "Quando vou bater a meta X?" = goal_query projection. "Como está minha meta?" sem nome e sem meta em foco = goal_query overview, sem perguntar qual.
 - Meta de GASTO de uma categoria ("considerando minha meta em alimentação, quanto posso gastar por dia?", "como está minha meta de transporte?") = financial_query metric=goal_progress value, filtro category, periods=[]. Nunca responda com outra meta (poupança, doação) nem só com o total gasto.
 - Limitar, reduzir ou zerar gasto = financial_write spending_goal.plan, NUNCA goal.create. Slots: category, merchants (separados por vírgula), percent ("pela metade"=50), amount (limite R$ do estabelecimento), category_limit (limite R$ da categoria), limit_kind ("zero" para zerar/não quero mais cobranças; "track" para só acompanhar). Ex.: "No Transporte, reduza Uber e 99 pela metade" = category=Transporte, merchants="Uber, 99", percent=50; "gastar no máximo R$ 800 com Lazer" = category=Lazer, category_limit=800.
 - Pedido explícito de METAS ou LIMITES a partir dos gastos ("analise meus gastos e me ajude a criar metas", "onde eu deveria colocar limite?", "me sugere metas para as categorias em que mais gasto") = advisory spending_goal_plan.
