@@ -53,6 +53,7 @@ import { resolveOccurredAt, todaySaoPaulo } from "./parser.ts";
 import { resolveDraftAmount } from "./draftAmount.ts";
 import { renderDraftCard, renderReceiptCard, renderUpdateCard, draftCardBRL, draftCardDateBR } from "./core/DraftCard.ts";
 import { confirmAndBuildReceipt } from "./core/ConfirmAndReceipt.ts";
+import { duplicateWarningLine, recentTwinCharge } from "./core/DuplicateGuard.ts";
 import { recordRejectedConfirmation } from "./core/ActionLedger.ts";
 import { resolveBehavioralDate } from "../analytics/behavioralDate.ts";
 import { makeProvenance } from "../analytics/provenance.ts";
@@ -877,11 +878,15 @@ export async function create_transaction_draft(ctx: ToolContext, args: {
       amount, description, category: categoryName, category_status: categoryStatus,
       card: card.name, installments_total: n, occurred_at,
     };
+    // charge_events.v1 na hora de registrar: repete um lançamento que acabou de entrar? Avisa, nunca bloqueia.
+    const twin = await recentTwinCharge(ctx.sb, ctx.user_id, { type: "expense", amount, description, occurred_at, credit_card_id: card.id, installments_total: n });
+    const cardText = renderDraftCard(fields, id);
     return {
       ok: true,
       result: {
         draft_id: id, summary, card: card.name, installments_total: n,
-        card_fields: fields, card_text: renderDraftCard(fields, id),
+        card_fields: fields, card_text: twin ? `${duplicateWarningLine(twin)}\n\n${cardText}` : cardText,
+        ...(twin ? { possible_duplicate: twin } : {}),
       },
     };
   }
@@ -908,9 +913,16 @@ export async function create_transaction_draft(ctx: ToolContext, args: {
     amount, description, category: categoryName, category_status: categoryStatus,
     account: acc.name, occurred_at,
   };
+  // charge_events.v1 na hora de registrar: repete um lançamento que acabou de entrar? Avisa, nunca bloqueia.
+  const twin = await recentTwinCharge(ctx.sb, ctx.user_id, { type: args.type, amount, description, occurred_at, account_id: acc.id });
+  const cardText = renderDraftCard(fields, id);
   return {
     ok: true,
-    result: { draft_id: id, summary, card_fields: fields, card_text: renderDraftCard(fields, id) },
+    result: {
+      draft_id: id, summary, card_fields: fields,
+      card_text: twin ? `${duplicateWarningLine(twin)}\n\n${cardText}` : cardText,
+      ...(twin ? { possible_duplicate: twin } : {}),
+    },
   };
 }
 
@@ -1263,6 +1275,26 @@ export async function draft_transaction_update(ctx: ToolContext, args: {
   };
 }
 
+/**
+ * O que a pessoa vê antes de confirmar uma exclusão: o QUE será apagado (tipo, valor, descrição e data), não só o
+ * escopo. Caso de 29/12/2026: "Cancela esse último lançamento" virou "💳 Excluir lançamento (esta parcela)", sem valor
+ * nem estabelecimento, falando de parcela num gasto à vista em conta. "Parcela" só aparece em compra parcelada.
+ */
+export function deleteConfirmationLabel(
+  tx: { type?: string | null; amount?: number | string | null; description?: string | null; occurred_at?: string | null; purchase_group_id?: string | null },
+  scope: "one" | "future" | "all",
+): string {
+  const value = draftCardBRL.format(Math.abs(Number(tx.amount ?? 0)));
+  const what = String(tx.description ?? "").trim();
+  const when = tx.occurred_at ? ` de ${draftCardDateBR(String(tx.occurred_at).slice(0, 10))}` : "";
+  if (tx.type === "transfer") return `Excluir a transferência de ${value}${when} (as duas pontas)`;
+  const kind = tx.type === "income" ? "a receita" : "a despesa";
+  const parcel = tx.purchase_group_id
+    ? (scope === "one" ? " (só esta parcela)" : scope === "future" ? " (esta parcela e as próximas)" : " (todas as parcelas)")
+    : "";
+  return `Excluir ${kind} de ${value}${what ? ` — ${what}` : ""}${when}${parcel}`;
+}
+
 export async function draft_transaction_delete(ctx: ToolContext, args: {
   transaction_id: string; scope?: "one" | "future" | "all";
 }): Promise<ToolResult> {
@@ -1276,9 +1308,7 @@ export async function draft_transaction_delete(ctx: ToolContext, args: {
   const scope = args.scope && ["one","future","all"].includes(args.scope)
     ? (tx as any).purchase_group_id ? args.scope : "one"
     : "one";
-  const label = (tx as any).type === "transfer"
-    ? "Excluir transferência (par completo)"
-    : `Excluir lançamento (${scope === "one" ? "esta parcela" : scope === "future" ? "esta e futuras" : "todas as parcelas"})`;
+  const label = deleteConfirmationLabel(tx as any, scope);
   const payload = {
     transaction_id: id,
     expected_version: (tx as any).version ?? 1,
