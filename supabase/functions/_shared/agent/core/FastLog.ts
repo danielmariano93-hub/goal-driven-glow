@@ -8,6 +8,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4
 import { interpret } from "../parser.ts";
 import { detectBenefitPayment, recordBenefitFastLog } from "../benefitFastLog.ts";
 import { extractSpans } from "../extract.ts";
+import { duplicateQuestion, type TwinCharge } from "./DuplicateGuard.ts";
 import {
   create_transaction_draft, create_transfer_draft, add_goal_contribution_draft,
   confirm_pending_action, type ToolContext, type ToolResult,
@@ -181,6 +182,12 @@ export async function runFastLog(
   }
 
   const draftId = (draft.result as any).draft_id as string;
+  // O `!ja` grava sem perguntar, mas não quando repete um gasto que acabou de entrar (29/12: Quintal do Espeto duas
+  // vezes em 14 s). O rascunho fica aberto: "sim" grava de novo, "não" cancela.
+  const twin = (draft.result as any).possible_duplicate as TwinCharge | undefined;
+  if (twin) {
+    return { handled: true, reply: duplicateQuestion(twin), reply_kind: "question", draft_id: draftId, tool_calls: calls };
+  }
   const t1 = Date.now();
   const conf = await confirm_pending_action(ctx, { id: draftId });
   await record("confirm_pending_action", { id: draftId }, conf, t1);

@@ -75,9 +75,30 @@ function eligible(row: ChargeRow): boolean {
   return Number(row.amount) >= DUPLICATE_RULES.minAmount;
 }
 
+/**
+ * O par (mais antigo, mais novo) é a mesma compra lançada duas vezes? Régua única, usada tanto no aviso depois do
+ * fato (detectDuplicateCharges) quanto na hora de registrar (findTwinCharge), para as duas nunca discordarem.
+ */
+export function duplicateReason(older: ChargeRow, newer: ChargeRow): DuplicatePair["reason"] | null {
+  if (!eligible(older) || !eligible(newer)) return null;
+  const key = merchantKey(newer);
+  if (!key || merchantKey(older) !== key) return null;
+  if (Math.round(Number(older.amount) * 100) !== Math.round(Number(newer.amount) * 100)) return null;
+  if (Math.abs(dayNumber(older.occurred_at) - dayNumber(newer.occurred_at)) > DUPLICATE_RULES.maxDayGap) return null;
+  const olderCreated = Date.parse(older.created_at), newerCreated = Date.parse(newer.created_at);
+  if (!Number.isFinite(olderCreated) || !Number.isFinite(newerCreated)) return null;
+  const sameSource = (older.credit_card_id ?? older.account_id ?? null) === (newer.credit_card_id ?? newer.account_id ?? null);
+  const crossChannel = channelOf(older.origin) !== channelOf(newer.origin);
+  const doubleTap = !crossChannel && channelOf(newer.origin) !== "import"
+    && Math.abs(newerCreated - olderCreated) <= DUPLICATE_RULES.doubleTapMinutes * 60_000;
+  if (!sameSource && !crossChannel) return null;
+  if (!crossChannel && !doubleTap) return null;
+  return crossChannel ? "cross_channel" : "double_tap";
+}
+
 export function detectDuplicateCharges(rows: ChargeRow[], now: Date): DuplicatePair[] {
   const fresh = now.getTime() - DUPLICATE_RULES.freshHours * 3_600_000;
-  const list = rows.filter(eligible).map((row) => ({ row, key: merchantKey(row), day: dayNumber(row.occurred_at), created: Date.parse(row.created_at) }))
+  const list = rows.filter(eligible).map((row) => ({ row, key: merchantKey(row), created: Date.parse(row.created_at) }))
     .filter((x) => x.key && Number.isFinite(x.created));
   const pairs: DuplicatePair[] = [];
   const used = new Set<string>();
@@ -89,19 +110,22 @@ export function detectDuplicateCharges(rows: ChargeRow[], now: Date): DuplicateP
     for (let j = i + 1; j < list.length; j++) {
       const older = list[j];
       if (used.has(older.row.id)) continue;
-      if (older.key !== newer.key) continue;
-      if (Math.round(Number(older.row.amount) * 100) !== Math.round(Number(newer.row.amount) * 100)) continue;
-      if (Math.abs(older.day - newer.day) > DUPLICATE_RULES.maxDayGap) continue;
-      const sameSource = (older.row.credit_card_id ?? older.row.account_id ?? null) === (newer.row.credit_card_id ?? newer.row.account_id ?? null);
-      const crossChannel = channelOf(older.row.origin) !== channelOf(newer.row.origin);
-      const doubleTap = !crossChannel && channelOf(newer.row.origin) !== "import"
-        && Math.abs(newer.created - older.created) <= DUPLICATE_RULES.doubleTapMinutes * 60_000;
-      if (!sameSource && !crossChannel) continue;
-      if (!crossChannel && !doubleTap) continue;
-      pairs.push({ keep: older.row, duplicate: newer.row, amount: Number(newer.row.amount), reason: crossChannel ? "cross_channel" : "double_tap" });
+      const reason = duplicateReason(older.row, newer.row);
+      if (!reason) continue;
+      pairs.push({ keep: older.row, duplicate: newer.row, amount: Number(newer.row.amount), reason });
       used.add(older.row.id); used.add(newer.row.id);
       break;
     }
   }
   return pairs;
+}
+
+/**
+ * Na hora de registrar: o lançamento que está para ser gravado (`candidate`, ainda sem id) repete um já gravado?
+ * Devolve o mais recente que repete, ou null. Mesma régua do aviso (duplicateReason).
+ */
+export function findTwinCharge(candidate: ChargeRow, rows: ChargeRow[]): ChargeRow | null {
+  const twins = rows.filter((row) => row.id !== candidate.id && duplicateReason(row, candidate) != null);
+  twins.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  return twins[0] ?? null;
 }
