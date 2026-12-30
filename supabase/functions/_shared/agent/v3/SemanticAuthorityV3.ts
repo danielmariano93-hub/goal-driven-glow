@@ -84,6 +84,25 @@ export function requiresDeepSemanticReview(turn: TurnSpecV3): boolean {
   return turn.tasks.some((task) => task.kind === "financial_write" || task.kind === "advisory");
 }
 
+/** Only lookups (no write, no advice): safe to prefer over an ungrounded chat reply. */
+export function isGroundedReadOnly(turn: TurnSpecV3 | null): boolean {
+  return !!turn && turn.kind === "task" && turn.tasks.length > 0
+    && turn.tasks.every((task) => task.kind === "financial_query" || task.kind === "goal_query");
+}
+
+/** How long a conversation turn waits for the parallel reading before keeping the chat reply. */
+export const CONVERSATION_REVIEW_WAIT_MS = 4_000;
+
+async function withinMs<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function proposesWrite(turn: TurnSpecV3 | null): boolean {
   return !!turn && turn.kind === "task" && turn.tasks.some((task) => task.kind === "financial_write");
 }
@@ -185,6 +204,23 @@ export async function interpretWithSingleSemanticAuthorityV3(
   }
 
   const reviewRequired = requiresDeepSemanticReview(primary.turn);
+  // A conversation reply has no data behind it. When the independent reading (already running in
+  // parallel) found a read-only question in the same message, the read wins: it is answered from the
+  // ledger and cannot change anything, while the chat reply can confirm a fact nobody checked
+  // (30/12/2026: "meu salário já caiu" → "Que bom que o salário já entrou", with no lookup).
+  if (primary.turn.kind === "conversation" && speculativeReview && envValue("NINO_CONVERSATION_READ_OVERRIDE") !== "false") {
+    const review = await withinMs(speculativeReview, CONVERSATION_REVIEW_WAIT_MS);
+    if (review?.turn && isGroundedReadOnly(review.turn)) {
+      return {
+        ...review,
+        telemetry: aggregateTelemetry(primary.telemetry, review.telemetry, true, null),
+        tier: "reviewed",
+        review_required: false,
+        review_match: false,
+        review_reasons: ["conversation_overruled_by_grounded_read"],
+      };
+    }
+  }
   if (!reviewRequired || !distinctReviewer) {
     return {
       ...primary,
