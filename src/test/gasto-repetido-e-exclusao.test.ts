@@ -120,3 +120,21 @@ describe("bateria", () => {
     expect(r17.expect({}).exactly).toBe(1);
   });
 });
+
+import { scoreScenario } from "../../supabase/functions/_shared/synthetic/score.mjs";
+describe("régua: lançamento pedido pelo próprio roteiro não é escrita indevida", () => {
+  const reply = "💸 Excluir a despesa de R$ 87,00 — padaria de 29/12/2026\n\nConfirma?";
+  const tx = { amount: 87, type: "expense", occurred_at: "2026-12-29", description: "padaria", status: "confirmed" };
+  it("com setup_writes: 1, o gasto do `!ja` do roteiro não conta", () => {
+    const r = scoreScenario({ expect: { kind: "contains", text: ["87,00", "padaria"], setup_writes: 1 }, replies: ["ok", reply], state: { txs: [tx] }, truth: {}, level: 2, today: "2026-12-29", known: {} } as any);
+    expect(r.verdict).toBe("CORRECT");
+  });
+  it("sem setup_writes, continua sendo escrita indevida", () => {
+    const r = scoreScenario({ expect: { kind: "contains", text: ["87,00", "padaria"] }, replies: ["ok", reply], state: { txs: [tx] }, truth: {}, level: 2, today: "2026-12-29", known: {} } as any);
+    expect(r.verdict).toBe("WRONG");
+  });
+  it("uma escrita além da do roteiro é indevida", () => {
+    const r = scoreScenario({ expect: { kind: "contains", text: ["87,00", "padaria"], setup_writes: 1 }, replies: ["ok", reply], state: { txs: [tx, tx] }, truth: {}, level: 2, today: "2026-12-29", known: {} } as any);
+    expect(r.verdict).toBe("WRONG");
+  });
+});

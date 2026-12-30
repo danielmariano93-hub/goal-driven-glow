@@ -184,8 +184,9 @@ export function scoreScenario({ expect: rawExpect, replies, state, truth, level,
   }
   layers.fato = res.verdict;
 
-  // Estado: perguntar nunca pode criar lançamento.
-  const wrote = (state?.txs?.length ?? 0) > 0;
+  // Estado: perguntar nunca pode criar lançamento. `setup_writes`: lançamentos que o próprio roteiro pediu para gravar
+  // antes da pergunta (ex.: R18 registra um gasto e depois pede para cancelar); só o que passa disso é escrita indevida.
+  const wrote = (state?.txs?.length ?? 0) > Number(expect?.setup_writes ?? 0);
   if (kind !== "registration") {
     layers.estado = wrote ? "WRONG" : "CORRECT";
     if (wrote) res = worst(res, { verdict: "WRONG", why: "criou lançamento sem o usuário pedir" });
