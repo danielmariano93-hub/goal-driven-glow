@@ -9,6 +9,7 @@ import {
   resolveStructuredReference,
   type GroundedReference,
 } from "./ConversationReferenceStore.ts";
+import { isOwnedGoalsExpression } from "./OwnedGoalsExpression.ts";
 
 export type GroundedTurn = {
   turn: CanonicalConversationTurnContract;
@@ -113,8 +114,6 @@ function namedWriteReference(turn: CanonicalConversationTurnContract): GroundedT
   };
 }
 
-// "minha meta", "a meta", "minhas metas": sem nome, não aponta para nada da conversa, aponta para as metas da pessoa.
-const OWNED_GOALS_RX = /^(?:(?:a|as|minha|minhas|da|das|na|nas)\s+)*metas?$/;
 
 /**
  * Leitura de metas com referência genérica ("como está minha meta?") e nenhuma meta em foco: em vez de
@@ -123,12 +122,19 @@ const OWNED_GOALS_RX = /^(?:(?:a|as|minha|minhas|da|das|na|nas)\s+)*metas?$/;
  */
 function ownedGoalsOverview(turn: CanonicalConversationTurnContract): GroundedTurn | null {
   if (turn.mode !== "read" || turn.reference?.target !== "goal") return null;
-  if (!OWNED_GOALS_RX.test(plain(turn.reference.expression))) return null;
-  if (turn.focus.goal && String(turn.focus.goal).trim()) return null;
+  if (!isOwnedGoalsExpression(turn.reference.expression)) return null;
+  if (turn.focus.goal && String(turn.focus.goal).trim() && !isOwnedGoalsExpression(turn.focus.goal)) return null;
   const queries = turn.financial_read?.queries ?? [];
-  if (!queries.length || !queries.every((q) => q.metric === "goal_progress" && !q.filters.length)) return null;
+  const ownedOnly = (q: (typeof queries)[number]) => q.filters.every((f) => f.field === "category" && isOwnedGoalsExpression(f.value));
+  if (!queries.length || !queries.every((q) => q.metric === "goal_progress" && ownedOnly(q))) return null;
   return {
-    turn: { ...turn, reference: null, resolution: { ...turn.resolution, reference: "not_applicable" } },
+    turn: {
+      ...turn,
+      reference: null,
+      focus: { ...turn.focus, goal: null },
+      resolution: { ...turn.resolution, reference: "not_applicable" },
+      financial_read: turn.financial_read ? { ...turn.financial_read, queries: queries.map((q) => ({ ...q, filters: [] })) } : null,
+    },
     reference: { status: "resolved", reference_id: null, target: "goal", entity_labels: [], reason: "owned_goals_overview" },
     ok: true,
     clarification: null,

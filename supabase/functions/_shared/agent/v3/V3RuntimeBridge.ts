@@ -8,6 +8,7 @@
 // contract but may not rewrite the final V3 temporal scope.
 
 import { isActionKind } from "../core/ActionIR.ts";
+import { isOwnedGoalsExpression } from "../core/OwnedGoalsExpression.ts";
 import {
   normalizeConversationTurnContract,
   type BrainFocus,
@@ -178,7 +179,9 @@ function goalQuery(task: GoalQueryTaskV3): FinancialReadSemanticQuery | null {
   // meta específica virava a visão geral de todas. O nome pode ser de uma
   // categoria, de uma meta de guardar ou de uma meta conjunta: a ferramenta
   // resolve entre os três e confirma o escopo aplicado.
-  const named = task.operation === "progress" ? String(task.goal?.value ?? "").trim() : "";
+  // "minha meta" não é nome: sem filtro, a ferramenta mostra as metas da pessoa.
+  const rawName = task.operation === "progress" ? String(task.goal?.value ?? "").trim() : "";
+  const named = isOwnedGoalsExpression(rawName) ? "" : rawName;
   return {
     metric: "goal_progress",
     operation: "value",
@@ -202,7 +205,7 @@ function explicitFocus(tasks: SemanticTaskV3[]) {
       category ??= task.filters.find((filter) => filter.field === "category")?.entity.value ?? null;
       merchant ??= task.filters.find((filter) => filter.field === "merchant")?.entity.value ?? null;
     }
-    if (task.kind === "goal_query") goal ??= task.goal?.value ?? null;
+    if (task.kind === "goal_query" && !isOwnedGoalsExpression(task.goal?.value)) goal ??= task.goal?.value ?? null;
   }
   return { category, merchant, goal };
 }

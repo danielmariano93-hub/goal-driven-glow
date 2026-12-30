@@ -54,3 +54,47 @@ describe("\"como está minha meta?\" sem meta em foco", () => {
     expect(src).toMatch(/"Como está minha meta\?" sem nome e sem meta em foco = goal_query overview/);
   });
 });
+
+import { bridgeTurnSpecV3ToRuntime } from "../../supabase/functions/_shared/agent/v3/V3RuntimeBridge";
+import { isOwnedGoalsExpression } from "../../supabase/functions/_shared/agent/core/OwnedGoalsExpression";
+
+// Rodada de 30/12 depois do PR 620: o intérprete mandou "minha meta" como NOME da meta (goal.value) e como
+// referência; a ponte virava isso em filtro e meta em foco, e a checagem ainda perguntava qual.
+describe("\"minha meta\" como nome da meta", () => {
+  const spec = (value: string) => ({
+    version: "nino_turn_spec.v3", kind: "task", act: "new_request", response_intent: "execute",
+    canonical_request: "Como está minha meta?", inherit_topic: false,
+    references: [{ kind: "entity_reference", target: "goal", expression: "minha meta", source: "current_turn" }],
+    tasks: [{ kind: "goal_query", family: "goals", operation: "progress", goal: { value, source: "current_turn", source_span: value } }],
+  }) as never;
+
+  it("a ponte não vira \"minha meta\" em filtro nem em meta em foco", () => {
+    const b = bridgeTurnSpecV3ToRuntime(spec("minha meta"));
+    expect(b.ok).toBe(true);
+    if (!b.ok) return;
+    expect(b.contract.focus.goal).toBeNull();
+    expect(b.contract.financial_read?.queries[0].filters).toEqual([]);
+    const g = groundTurnContract(b.contract, empty);
+    expect(g.ok).toBe(true);
+    expect(g.reference.reason).toBe("owned_goals_overview");
+  });
+
+  it("nome de verdade (\"Dízimo\") continua filtrando", () => {
+    const b = bridgeTurnSpecV3ToRuntime(spec("Dízimo"));
+    expect(b.ok).toBe(true);
+    if (!b.ok) return;
+    expect(b.contract.financial_read?.queries[0].filters).toEqual([{ field: "category", op: "eq", value: "Dízimo" }]);
+  });
+
+  it("filtro \"minha meta\" que já chegou ao contrato também é tirado na checagem", () => {
+    const g = groundTurnContract(goalRead("minha meta", { goal: "minha meta", filters: [{ field: "category", op: "eq", value: "minha meta" }] }), empty);
+    expect(g.ok).toBe(true);
+    expect(g.turn.financial_read?.queries[0].filters).toEqual([]);
+    expect(g.turn.focus.goal).toBeNull();
+  });
+
+  it("reconhece só as formas sem nome", () => {
+    for (const s of ["minha meta", "Minha meta?", "a meta", "minhas metas", "meta"]) expect(isOwnedGoalsExpression(s)).toBe(true);
+    for (const s of ["meta da viagem", "essa meta", "Dízimo", "", "meta de lazer"]) expect(isOwnedGoalsExpression(s)).toBe(false);
+  });
+});
