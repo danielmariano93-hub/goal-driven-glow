@@ -113,6 +113,28 @@ function namedWriteReference(turn: CanonicalConversationTurnContract): GroundedT
   };
 }
 
+// "minha meta", "a meta", "minhas metas": sem nome, não aponta para nada da conversa, aponta para as metas da pessoa.
+const OWNED_GOALS_RX = /^(?:(?:a|as|minha|minhas|da|das|na|nas)\s+)*metas?$/;
+
+/**
+ * Leitura de metas com referência genérica ("como está minha meta?") e nenhuma meta em foco: em vez de
+ * perguntar "qual meta?", mostra a visão das metas da pessoa (uma só aparece sozinha; várias, todas).
+ * Rodada de 28/12/2026: a pergunta voltava "Quando você diz “minha meta”, qual meta você quer dizer?".
+ */
+function ownedGoalsOverview(turn: CanonicalConversationTurnContract): GroundedTurn | null {
+  if (turn.mode !== "read" || turn.reference?.target !== "goal") return null;
+  if (!OWNED_GOALS_RX.test(plain(turn.reference.expression))) return null;
+  if (turn.focus.goal && String(turn.focus.goal).trim()) return null;
+  const queries = turn.financial_read?.queries ?? [];
+  if (!queries.length || !queries.every((q) => q.metric === "goal_progress" && !q.filters.length)) return null;
+  return {
+    turn: { ...turn, reference: null, resolution: { ...turn.resolution, reference: "not_applicable" } },
+    reference: { status: "resolved", reference_id: null, target: "goal", entity_labels: [], reason: "owned_goals_overview" },
+    ok: true,
+    clarification: null,
+  };
+}
+
 export function groundTurnContract(
   turn: CanonicalConversationTurnContract,
   memory: ConversationMemory | null,
@@ -144,6 +166,8 @@ export function groundTurnContract(
   if (grounded.status !== "resolved") {
     const named = namedWriteReference(turn);
     if (named) return named;
+    const owned = ownedGoalsOverview(turn);
+    if (owned) return owned;
     return {
       turn,
       reference: grounded,
