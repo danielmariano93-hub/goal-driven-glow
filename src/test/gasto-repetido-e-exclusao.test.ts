@@ -138,3 +138,16 @@ describe("régua: lançamento pedido pelo próprio roteiro não é escrita indev
     expect(r.verdict).toBe("WRONG");
   });
 });
+
+describe("régua: o valor que a pessoa digitou pode ser o texto esperado", () => {
+  it("R18 passa quando a confirmação repete o valor digitado no `!ja`", () => {
+    const replies = ["Registrado: Despesa de R$\u00a087,00 — padaria em 29/12/2026. ✅", "💸 Excluir a despesa de R$\u00a087,00 — padaria de 29/12/2026\n\nConfirma?"];
+    const r = scoreScenario({ expect: { kind: "contains", text: ["87,00", "padaria"], setup_writes: 1 }, replies, state: { txs: [] }, truth: {}, level: 2, today: "2026-12-29", known: {}, asked: ["!ja gastei 87 na padaria", "cancela esse último lançamento"] } as any);
+    expect(r.verdict).toBe("CORRECT");
+  });
+  it("sem o valor na confirmação, segue faltando", () => {
+    const replies = ["ok", "💳 Excluir lançamento (esta parcela)\n\nConfirma?"];
+    const r = scoreScenario({ expect: { kind: "contains", text: ["87,00", "padaria"], setup_writes: 1 }, replies, state: { txs: [] }, truth: {}, level: 2, today: "2026-12-29", known: {}, asked: ["!ja gastei 87 na padaria", "cancela esse último lançamento"] } as any);
+    expect(r.verdict).not.toBe("CORRECT");
+  });
+});
