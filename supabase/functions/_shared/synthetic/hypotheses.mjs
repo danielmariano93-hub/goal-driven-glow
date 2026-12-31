@@ -257,6 +257,8 @@ export function buildHypothesisPrompt({ ref, n = 8, signals = {}, avoid = [], pe
  */
 export function nextHypothesisState(row, verdict, nowIso) {
   const base = { runs: Number(row.runs ?? 0) + 1, last_verdict: verdict, last_tested_at: nowIso };
+  // Descartada fica descartada: o resultado da rodada não traz de volta uma pergunta tirada por gabarito errado.
+  if (row.status === "descartada") return { ...base, status: "descartada" };
   if (verdict === "WRONG" || verdict === "MISS") return { ...base, status: "fixa", failed_at: row.failed_at ?? nowIso };
   if (verdict === "INFRA") {
     const infra = Number(row.infra_count ?? 0) + 1;
