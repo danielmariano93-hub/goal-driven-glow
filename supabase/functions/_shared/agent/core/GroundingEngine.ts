@@ -150,6 +150,28 @@ function ownedGoalReference(turn: CanonicalConversationTurnContract): GroundedTu
   };
 }
 
+// "volta ao que eu perguntei antes", "a pergunta anterior", "aquilo que perguntei": aponta para uma PERGUNTA, não para
+// um item de resultado guardado.
+const PREVIOUS_QUESTION_RX = /\b(?:pergunt\w*|pedi|falei)\b.*\b(?:antes|anterior|primeiro)\b|\b(?:pergunta|consulta)\s+anterior\b/;
+
+/**
+ * "Volta ao que eu perguntei antes": o intérprete já refez a pergunta anterior por inteiro (métrica, categoria,
+ * período no próprio pedido) e ainda marcou "o que eu perguntei antes" como referência genérica. Essa referência
+ * não aponta para um item guardado, então a checagem perguntava "a que você está se referindo?" (rodada de
+ * 31/12/2026). Leitura com a pergunta já refeita segue sem a referência.
+ */
+function restatedPreviousQuestion(turn: CanonicalConversationTurnContract): GroundedTurn | null {
+  if (turn.mode !== "read" || turn.reference?.target !== "generic") return null;
+  if (!PREVIOUS_QUESTION_RX.test(plain(turn.reference.expression))) return null;
+  if (!(turn.financial_read?.queries ?? []).length) return null;
+  return {
+    turn: { ...turn, reference: null, resolution: { ...turn.resolution, reference: "not_applicable" } },
+    reference: { status: "resolved", reference_id: null, target: "generic", entity_labels: [], reason: "previous_question_restated" },
+    ok: true,
+    clarification: null,
+  };
+}
+
 export function groundTurnContract(
   turn: CanonicalConversationTurnContract,
   memory: ConversationMemory | null,
@@ -183,6 +205,8 @@ export function groundTurnContract(
     if (named) return named;
     const owned = ownedGoalReference(turn);
     if (owned) return owned;
+    const restated = restatedPreviousQuestion(turn);
+    if (restated) return restated;
     return {
       turn,
       reference: grounded,
