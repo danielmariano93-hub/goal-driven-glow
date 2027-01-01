@@ -59,6 +59,7 @@ function fakeSb() {
       const builder: any = {
         select: () => builder, eq: () => builder, gte: () => builder, lte: () => builder,
         in: () => builder, or: () => builder, order: () => builder, limit: () => builder, is: () => builder,
+        range: () => builder, neq: () => builder, not: () => builder,
         maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
         then: (resolve: any) => resolve({ data: rows, error: null }),
       };
