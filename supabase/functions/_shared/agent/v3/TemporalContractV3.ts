@@ -7,7 +7,7 @@
 
 import { resolvePeriodPt, type ResolvedPeriod } from "../../analytics/periodResolver.ts";
 import { canonicalPeriodExpression, resolveExplicitPeriodPt } from "../../analytics/explicitPeriodResolver.ts";
-import { resolveTimeSpecAt, specYearUnsupportedByText, windowContradictsText, windowYearUnsupportedByText } from "../../time/TimeSpec.ts";
+import { resolveTimeSpecAt, specPartialCutUnsupportedByText, specYearUnsupportedByText, windowContradictsText, windowYearUnsupportedByText } from "../../time/TimeSpec.ts";
 import { today as localToday } from "../../finance-core/ninoClock.ts";
 import type { PeriodExpressionV3, SemanticTaskV3, TurnSpecV3 } from "./TurnSpecV3.ts";
 
@@ -77,18 +77,23 @@ export function resolvePeriodExpressionV3(
 ): GroundedPeriodV3 | null {
   const raw = String(expression?.value ?? "").trim();
   if (!raw) return null;
-  // Caminho principal: escolha fechada do modelo, calculada por código. O texto só vale se o spec não existir ou não resolver.
-  const specWindow = resolveTimeSpecAt(expression?.spec ?? null, now);
   const todayIso = localToday(null, now);
   const span = String(expression?.source_span ?? "").trim();
   // Palavras da pessoa: o trecho literal dela; o `value` só entra sem datas ISO, que são normalização do modelo.
   const userWords = span ? `${raw.replace(ISO_DATE, " ")} ${span}` : raw;
+  // Mês já fechado é inteiro, salvo corte pedido nas palavras dela (o modelo marcava "dezembro" como "até hoje" em 01/01).
+  const rawSpec = expression?.spec ?? null;
+  const spec = rawSpec && specPartialCutUnsupportedByText(rawSpec, userWords, todayIso)
+    ? { ...rawSpec, extent: "whole" as const }
+    : rawSpec;
+  // Caminho principal: escolha fechada do modelo, calculada por código. O texto só vale se o spec não existir ou não resolver.
+  const specWindow = resolveTimeSpecAt(spec, now);
   // Um spec cuja janela não toca o mês que a pessoa NOMEOU é descartado (cai na gramática literal ou em
   // esclarecimento). Nunca executa outro mês em silêncio. O mesmo vale para um ANO que ela não disse
   // ("de 01/11 a 15/11" devolvido pelo modelo como 2024).
   const fromSpec = specWindow
     && !windowContradictsText(specWindow, `${raw} ${expression?.source_span ?? ""}`)
-    && !specYearUnsupportedByText(expression?.spec ?? null, userWords, todayIso)
+    && !specYearUnsupportedByText(spec, userWords, todayIso)
     ? specWindow
     : null;
   if (fromSpec) {
@@ -118,7 +123,11 @@ export function resolvePeriodExpressionV3(
   // Models occasionally normalize the expression into English ("this month").
   // The user's literal span is the primary fallback; a closed alias table
   // covers the common English renderings. Unknown text still fails closed.
-  const resolved = resolve(raw) ?? resolve(span) ?? resolve(englishPeriodAlias(raw) ?? "");
+  // O `value` do modelo não pode trocar o mês que a pessoa disse ("este mês" com o trecho "dezembro" em 01/01):
+  // nesse caso vale o trecho dela, e sem ele a janela fica sem resolver (esclarecimento), nunca outro mês.
+  const fromValue = resolve(raw);
+  const valueKept = fromValue && !windowContradictsText(fromValue, span) ? fromValue : null;
+  const resolved = valueKept ?? resolve(span) ?? (fromValue ? null : resolve(englishPeriodAlias(raw) ?? ""));
   if (!resolved) return null;
   return {
     version: "nino_grounded_period.v1",
