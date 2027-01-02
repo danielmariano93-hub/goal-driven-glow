@@ -35,6 +35,25 @@ export const KINDS = ["numbers", "contains", "refuse", "guard", "vague", "chat",
  * passado", que tem resposta). Esses tipos só entram escritos à mão (cenário fixo ou falha real gravada por uma pessoa).
  */
 export const GENERATED_KINDS = ["numbers", "contains", "chat", "answers", "nowrite", "registration"];
+/** A última fala é a avaliada: não pode ser só um agradecimento ou um "ok" ("Valeu", "Obrigado", "Certo, vou calcular..."). */
+const ACK_ONLY = /^[^\p{L}]*(ok|okay|certo|entendi|valeu|obrigad[oa]|brigad[oa]|blz|beleza|show|perfeito|tranquilo|massa|top|vou calcular|vamos calcular)\b/iu;
+const ASKS = /\?|\b(quanto|qnto|quatno|qual|quais|como|quando|onde|me (diz|fala|mostra|lembra|passa|explica|d[áa])|mostra|compara|lista|detalha|fa[çc]a|faz|pode|quero|preciso)\b/i;
+const asksSomething = (t) => /\p{L}/u.test(t) && (!ACK_ONLY.test(t) || ASKS.test(t));
+/** Fala que volta a um assunto anterior não pode abrir a conversa: não há "antes" para voltar. */
+const BACK_REF = /(volta|voltando)\s+(ao|pro|para o)\s+q(ue)?\s+(eu\s+)?(perguntei|pedi|tava perguntando|estava perguntando)|o\s+q(ue)?\s+eu\s+(perguntei|pedi)\s+antes/i;
+/**
+ * Perguntas com resposta definida por produto. "Quanto posso gastar até o fim do mês", "sem ficar no vermelho",
+ * "quanto está disponível" e "quanto fica depois da fatura" têm uma resposta só: o Livre após compromissos da tela inicial
+ * (escolha do Daniel em 21/12, PR 603), que nas personas é saldo:hoje. Sobra do mês, soma ou média de meses e gasto do
+ * mês até hoje não respondem essa pergunta, mesmo que a frase cite "últimos três meses".
+ */
+const INTENT_KEYS = [
+  {
+    re: /(quanto|qnto|quatno)[^?.!]{0,40}(posso|consigo|d[áa] pra|ainda)[^?.!]{0,25}(gastar|gatar|gtar|gatsar|usar)|dispon[íi]vel|(ficar|cair|entrar) no v[eê]rmelho|fatura[^?.!]{0,40}(caixa|saldo|sobra)|(caixa|saldo|sobra)[^?.!]{0,40}fatura/i,
+    key: "saldo:hoje",
+    banned: /^(net:M0|sum3:|avg3:|mtd:)/,
+  },
+];
 /** Uma pergunta gerada confere no máximo 2 valores (um fato, ou uma comparação entre dois). */
 const MAX_KEYS = 2;
 const AREAS = [...new Set(SCENARIOS.map((s) => s.area))];
@@ -97,6 +116,8 @@ export function validateHypothesis(h, ref) {
   const kind = String(e.kind ?? "");
   if (!KINDS.includes(kind)) return { ok: false, why: `tipo de resposta desconhecido: ${kind}` };
   if (!GENERATED_KINDS.includes(kind)) return { ok: false, why: "gabarito de julgamento (recusa, falta de contexto, pedido proibido) só entra escrito à mão" };
+  if (BACK_REF.test(turns[0])) return { ok: false, why: "a conversa começa voltando a um assunto que não existe" };
+  if (["numbers", "contains", "answers"].includes(kind) && !asksSomething(turns.at(-1))) return { ok: false, why: "a última fala não pede nada" };
   const area = AREAS.includes(h.area) ? h.area : "hipotese";
   const known = new Map(allNames(v).map((n) => [fold(n), n]));
   const pick = (arr) => (Array.isArray(arr) ? arr : []).map((x) => known.get(fold(x))).filter(Boolean);
@@ -106,6 +127,13 @@ export function validateHypothesis(h, ref) {
     const asked = (Array.isArray(e.keys) ? e.keys : []).map(String);
     if (!asked.length || !asked.every((k) => keys.includes(k))) return { ok: false, why: "chave do gabarito inexistente ou zerada" };
     if (asked.length > MAX_KEYS) return { ok: false, why: "mais de 2 valores; para total de vários meses use a chave de soma" };
+    // "Se eu reservar R$ 200, quanto sobra?" pede uma conta com o valor da fala; o gabarito guarda só o saldo de hoje.
+    if (asked.includes("saldo:hoje") && /R\$\s*\d|\d+\s*reais/i.test(turns.at(-1))) return { ok: false, why: "conta hipotética com valor da fala; o gabarito não tem esse número" };
+    for (const rule of INTENT_KEYS) {
+      if (rule.re.test(turns.at(-1)) && (!asked.includes(rule.key) || asked.some((k) => rule.banned.test(k)))) {
+        return { ok: false, why: `pergunta de quanto dá para gastar: o gabarito é ${rule.key}` };
+      }
+    }
     // O mês da chave tem de ser o mês da pergunta: "gastei em Pets no {M1}" não pode ter gabarito cat:M0:Pets (mês atual).
     const said = turns.join(" ");
     const named = new Set([...said.matchAll(/\{M([1-6])\}/g)].map((m) => Number(m[1])));
@@ -229,6 +257,8 @@ export function buildHypothesisPrompt({ ref, n = 8, signals = {}, avoid = [], pe
  */
 export function nextHypothesisState(row, verdict, nowIso) {
   const base = { runs: Number(row.runs ?? 0) + 1, last_verdict: verdict, last_tested_at: nowIso };
+  // Descartada fica descartada: o resultado da rodada não traz de volta uma pergunta tirada por gabarito errado.
+  if (row.status === "descartada") return { ...base, status: "descartada" };
   if (verdict === "WRONG" || verdict === "MISS") return { ...base, status: "fixa", failed_at: row.failed_at ?? nowIso };
   if (verdict === "INFRA") {
     const infra = Number(row.infra_count ?? 0) + 1;

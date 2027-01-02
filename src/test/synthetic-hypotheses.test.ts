@@ -153,6 +153,7 @@ function fakeDb(seed: Record<string, any[]>) {
     const api: any = {
       select: () => api, update: (p: any) => { q.patch = p; return api; }, insert: (r: any) => { q.rows = Array.isArray(r) ? r : [r]; return api; },
       eq: (c: string, v: any) => { q.filters.push((r: any) => r[c] === v); return api; },
+      neq: (c: string, v: any) => { q.filters.push((r: any) => r[c] !== v); return api; },
       in: (c: string, vs: any[]) => { q.filters.push((r: any) => vs.includes(r[c])); return api; },
       gte: (c: string, v: any) => { q.filters.push((r: any) => r[c] == null || r[c] >= v); return api; },
       or: (s: string) => { const now = s.split("lease_until.lt.")[1]; q.filters.push((r: any) => r.lease_until == null || r.lease_until < now); return api; },
@@ -247,5 +248,42 @@ describe("'quanto posso gastar' segue o número da tela inicial (PR 603)", () =>
     const reply = "💸 *R$ 4.116,40* ainda está disponível até 31/12. Isso dá cerca de *R$ 457,38* por dia nos 9 dias que restam.";
     expect(goldenScore({ expect: { kind: "numbers", numbers: ["saldo:hoje"] } }, reply, t).verdict).toBe("CORRECT");
     expect(goldenScore({ expect: { kind: "numbers", numbers: ["net:M0"] } }, reply, t).verdict).toBe("WRONG");
+  });
+});
+
+describe("régua: última fala, volta a assunto e quanto posso gastar (rodadas de 30 e 31/12)", () => {
+  const ref30 = refDate("2026-12-30");
+  it("a última fala tem de pedir algo; 'Valeu' e 'vou calcular' não pedem", () => {
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["Oi Nino, dá pra saber quanto tá disponível agora?", "Valeu!"], expect: { kind: "numbers", keys: ["saldo:hoje"] } }, ref30))
+      .toMatchObject({ ok: false, why: expect.stringContaining("não pede nada") });
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["quanto vai ficar no caixa se eu pagar a fatura amanhã?", "Certo, vou calcular..."], expect: { kind: "numbers", keys: ["saldo:hoje"] } }, ref30)).toMatchObject({ ok: false });
+  });
+  it("não abre a conversa voltando a um assunto que não existe", () => {
+    expect(validateHypothesis({ persona_id: "poucos_dados", turns: ["volta ao q eu perguntei antes"], expect: { kind: "answers" } }, ref30))
+      .toMatchObject({ ok: false, why: expect.stringContaining("voltando") });
+    expect(validateHypothesis({ persona_id: "dono_de_pet", turns: ["Quanto eu gastei em Pets no {M1}?", "E o salário?", "volta ao que eu perguntei antes?"], expect: { kind: "numbers", keys: ["cat:M1:Pets"] } }, ref30)).toMatchObject({ ok: true });
+  });
+  it("'quanto posso gastar' só aceita o Livre após compromissos (saldo:hoje), mesmo citando três meses", () => {
+    const q = "Nino, me lembra quanto eu ainda posso gastar até o fim do mês, considerando meus gastos dos últimos três meses?";
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: [q], expect: { kind: "numbers", keys: ["sum3:exp"] } }, ref30))
+      .toMatchObject({ ok: false, why: expect.stringContaining("saldo:hoje") });
+    expect(validateHypothesis({ persona_id: "endividada", turns: ["quanto eu ainda posso gastar até o fim do mês!!!"], expect: { kind: "numbers", keys: ["net:M0"] } }, ref30)).toMatchObject({ ok: false });
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: [q], expect: { kind: "numbers", keys: ["saldo:hoje"] } }, ref30)).toMatchObject({ ok: true });
+    expect(validateHypothesis({ persona_id: "estudante", turns: ["Quanto gastei em Lazer no {M1} e quanto ainda posso gastar até o fim do mês?"], expect: { kind: "numbers", keys: ["cat:M1:Lazer", "saldo:hoje"] } }, ref30)).toMatchObject({ ok: true });
+  });
+  it("'...' não pede nada; 'volta ao que eu tava perguntando' também não abre conversa; reserva hipotética não tem gabarito", () => {
+    expect(validateHypothesis({ persona_id: "mes_no_vermelho", turns: ["Vou fechar o mês no vermelho? O que devo fazer?", "..."], expect: { kind: "answers" } }, ref30)).toMatchObject({ ok: false });
+    expect(validateHypothesis({ persona_id: "casal_alta_renda", turns: ["Volta ao que eu tava perguntando antes, rapidinho por favor."], expect: { kind: "chat" } }, ref30)).toMatchObject({ ok: false });
+    expect(validateHypothesis({ persona_id: "clt_estavel", turns: ["se eu quiser reservar R$200 ainda hoje, quanto sobra pro resto das contas?"], expect: { kind: "numbers", keys: ["saldo:hoje"] } }, ref30))
+      .toMatchObject({ ok: false, why: expect.stringContaining("hipotética") });
+  });
+  it("pergunta descartada não volta a ser fixa com o resultado da rodada (31/12)", () => {
+    expect(nextHypothesisState({ status: "descartada", runs: 3 }, "MISS", "2026-12-31T06:20:00Z")).toMatchObject({ status: "descartada", runs: 4 });
+    expect(nextHypothesisState({ status: "nova", runs: 0 }, "MISS", "2026-12-31T06:20:00Z")).toMatchObject({ status: "fixa" });
+  });
+  it("resposta que responde e avisa o que faltou não é recusa", () => {
+    const reply = "⚠️ Comece por *Empréstimo pessoal*: ela tem parcela em atraso há 18 dia(s) (R$ 450,00), e atraso cobra multa e juros todo dia.\n\n1. Empréstimo pessoal: R$ 6.400,00\n2. Financiamento moto: R$ 9.800,00\n\nNão tenho a taxa de juros das duas, então a ordem segue o atraso.";
+    expect(goldenScore({ expect: { kind: "answers" } }, reply, {}).verdict).toBe("CORRECT");
+    expect(goldenScore({ expect: { kind: "answers" } }, "💸 Ainda não consigo montar a comparação exata que você pediu. Me diga a categoria.", {}).verdict).toBe("MISS");
   });
 });

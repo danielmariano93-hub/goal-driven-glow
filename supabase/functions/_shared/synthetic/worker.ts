@@ -319,7 +319,8 @@ export async function runJobTick(sb: any, deps: WorkerDeps, opts: { budgetMs?: n
           const row = byId.get(sid);
           const next = nextHypothesisState(row, verdict, nowIso);
           if (row.status === "nova" && next.status === "fixa") found++;
-          await sb.from("synthetic_hypotheses").update({ ...next, last_run_id: job.run_id }).eq("id", row.id);
+          // A linha foi lida no começo da rodada; se alguém a descartou durante a rodada, ela não volta como fixa.
+          await sb.from("synthetic_hypotheses").update({ ...next, last_run_id: job.run_id }).eq("id", row.id).neq("status", "descartada");
         }
         const freshIds = new Set((cursor.hyp_new ?? []) as string[]);
         summary.hypotheses = { ...(cursor.hyp_gen ?? {}), tested_new: hypRows.filter((r) => freshIds.has(r.id) && verdicts.has(hypothesisId(r))).length, found, fixed_total: hypRows.filter((r) => r.status === "fixa").length + found };
