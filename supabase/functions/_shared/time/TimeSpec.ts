@@ -294,6 +294,31 @@ export function specYearUnsupportedByText(spec: TimeSpec | null | undefined, tex
   return false;
 }
 
+// Palavras com que a pessoa pede um mês CORTADO ("outubro até hoje", "mesmo período de outubro").
+const PARTIAL_CUT = /\bate (?:hoje|agora|o momento|aqui|essa data|esta data|a mesma data|o mesmo dia|o dia de hoje)\b|\bmesm[oa]s? (?:periodo|dias|data|altura|ponto|epoca)\b|\bness[ea] (?:periodo|altura|ponto)\b|\bprimeir[oa]s? \d+ dias\b/;
+
+/**
+ * Trava de recorte: um mês que já fechou é inteiro. "to_date" num mês passado corta no dia de hoje
+ * ("dezembro" perguntado em 01/01 virava só 01/12). O corte só vale quando a pessoa pediu
+ * ("até hoje", "mesmo período"); o mês corrente segue "até hoje" por padrão.
+ */
+export function specPartialCutUnsupportedByText(spec: TimeSpec | null | undefined, text: string | null | undefined, todayIso: string): boolean {
+  if (!spec || spec.extent !== "to_date") return false;
+  const current = todayIso.slice(0, 7);
+  if (spec.kind === "calendar_month") {
+    if ((int(spec.offset) ?? 0) === 0) return false;
+  } else if (spec.kind === "named_month") {
+    const m = int(spec.month);
+    if (!m) return false;
+    const [ty, tm] = todayIso.split("-").map(Number);
+    const y = int(spec.year) ?? (m > tm ? ty - 1 : ty);
+    if (`${y}-${pad(m)}` === current) return false;
+  } else {
+    return false;
+  }
+  return !PARTIAL_CUT.test(fold(String(text ?? "")));
+}
+
 /** Conveniência: usa o relógio civil de São Paulo. */
 export function resolveTimeSpecAt(spec: TimeSpec | null | undefined, now: Date = new Date()): ResolvedPeriod | null {
   return resolveTimeSpec(spec, localToday(null, now));
