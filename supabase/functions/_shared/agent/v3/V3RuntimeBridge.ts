@@ -28,7 +28,27 @@ import { verifySemanticInvariantsV3 } from "./SemanticInvariantsV3.ts";
 import {
   buildTemporalContractV3,
   canonicalizePeriodExpressionV3,
+  resolvePeriodExpressionV3,
 } from "./TemporalContractV3.ts";
+import { today as localToday } from "../../finance-core/ninoClock.ts";
+
+/**
+ * "Fechei dezembro com quanto no bolso?", "quanto sobrou em novembro?": saldo de um período que JÁ FECHOU.
+ * O retrato de saldo só mostra hoje (em 02/01 respondia janeiro zerado), então a pergunta vira o resultado
+ * do período (receitas − gastos), pelo mesmo motor de fluxo do "sobrou ou faltou no acumulado".
+ * Só meses inteiros e já encerrados; "saldo em 31/12" (um dia) e o mês corrente seguem no retrato.
+ */
+function closedWholeMonths(task: FinancialQueryTaskV3, now: Date): boolean {
+  if (!task.periods.length) return false;
+  const todayIso = localToday(null, now);
+  return task.periods.every((period) => {
+    const r = resolvePeriodExpressionV3(period, now);
+    if (!r || r.to >= todayIso || !r.from.endsWith("-01")) return false;
+    const next = new Date(`${r.to}T12:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    return next.getUTCDate() === 1;
+  });
+}
 
 export type V3RuntimeBridgeResult =
   | { ok: true; contract: CanonicalConversationTurnContract; errors: [] }
@@ -474,7 +494,8 @@ export function bridgeTurnSpecV3ToRuntime(
     for (const task of turn.tasks) {
       // "Sobrou ou faltou no acumulado": receitas e gastos do MESMO período, pelo motor de fluxo; o código subtrai.
       // O retrato de saldo mostra só o mês corrente e não responde por um período passado.
-      if (task.kind === "financial_query" && task.metric === "balance" && task.combine === "sum"
+      if (task.kind === "financial_query" && task.metric === "balance"
+        && (task.combine === "sum" || (["value", "sum"].includes(task.operation) && closedWholeMonths(task, now)))
         && !task.filters.length && !task.group_by.length && task.operation !== "compare") {
         for (const metric of ["income_amount", "expense_amount"] as const) {
           const flow = financialQuery({ ...task, metric, operation: "sum", combine: null }, now);

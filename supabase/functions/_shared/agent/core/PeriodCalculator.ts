@@ -87,13 +87,23 @@ export function combineHeadline(result: CombineResult, unit: "mês" | "período"
  * "Sobrou ou faltou" num período: receitas − gastos, cada um executado pelo motor de fluxo sobre a MESMA janela.
  * O retrato de saldo (snapshot) não serve: ele mostra o mês corrente, não o período pedido.
  */
-export function netResult(income: number | null, expense: number | null): { value: number; income: number; expense: number; headline: string } | null {
+const NET_MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+/** "Em dezembro de 2026" quando a janela é UM mês inteiro; senão o resultado é do acumulado. */
+export function netScope(window: { from: string; to: string } | null | undefined): string {
+  if (window && window.from.slice(0, 7) === window.to.slice(0, 7) && isWholeMonth(window.from, window.to)) {
+    return `Em ${NET_MONTHS[Number(window.from.slice(5, 7)) - 1]} de ${window.from.slice(0, 4)}`;
+  }
+  return "No acumulado";
+}
+
+export function netResult(income: number | null, expense: number | null, scope = "No acumulado"): { value: number; income: number; expense: number; headline: string } | null {
   if (income == null || expense == null || !Number.isFinite(income) || !Number.isFinite(expense)) return null;
   const value = round2(income - expense);
   const tail = `(receitas de ${money(income)} menos gastos de ${money(expense)})`;
   const headline = value >= 0
-    ? `*No acumulado, sobrou ${money(value)}* ${tail}.`
-    : `*No acumulado, faltou ${money(Math.abs(value))}* ${tail}.`;
+    ? `*${scope}, sobrou ${money(value)}* ${tail}.`
+    : `*${scope}, faltou ${money(Math.abs(value))}* ${tail}.`;
   return { value, income: round2(income), expense: round2(expense), headline };
 }
 

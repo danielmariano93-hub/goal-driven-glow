@@ -47,7 +47,7 @@ import { resolvePeriodPt } from "../../analytics/periodResolver.ts";
 import { repairSeriesGrain } from "./SeriesGrainRepair.ts";
 import { expandIRForPeriods, type MultiPeriodExpansion } from "./MultiPeriodPlan.ts";
 import { multiPeriodText, periodCombineResult, wantsPeriodSum } from "./MultiPeriodAnswer.ts";
-import { isWholeMonth, netResult, wantsPeriodAverage, type PeriodCombine } from "./PeriodCalculator.ts";
+import { isWholeMonth, netResult, netScope, wantsPeriodAverage, type PeriodCombine } from "./PeriodCalculator.ts";
 import { CANONICAL_DEGRADED_NOTE, degradeForCanonicalRead } from "./CanonicalReadFallback.ts";
 import { executedIRFrom } from "./ExecutedIRBridge.ts";
 import {
@@ -698,7 +698,7 @@ export async function runSemanticTurn(
       const raw = (hit?.result as any)?.total_metric ?? (hit?.result as any)?.totals?.[kind];
       return raw == null || !Number.isFinite(Number(raw)) ? null : Number(raw);
     };
-    const net = netResult(flowTotal("income"), flowTotal("expense"));
+    const net = netResult(flowTotal("income"), flowTotal("expense"), netScope(input.period));
     if (net) {
       netHeadline = net.headline;
       claims = { ...claims, claims: [...claims.claims, { id: "c_period_net", query_id: "period_net", type: "money", value: Math.abs(net.value), label: "net_of_period", rank: null, engine: "period_calculator.v1" }] as typeof claims.claims };
