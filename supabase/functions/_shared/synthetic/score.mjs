@@ -233,3 +233,30 @@ export function consistency(results) {
   if (!groups.length) return null;
   return groups.filter((a) => a.every(Boolean)).length / groups.length;
 }
+
+/**
+ * Nota separada (`split_score.v1`): perguntas já conhecidas (cenários fixos) x perguntas novas (hipóteses `X-`).
+ * A nota única misturava as duas e oscilava com a proporção de perguntas novas de cada dia, sem dizer se o Nino
+ * melhorou. As novas medem se uma correção vale para a regra (outras formas de perguntar) e não só para a frase.
+ * Para cada grupo: taxa por conversa e, quando há repetições, a fração de perguntas que acertaram em TODAS (pass^k).
+ */
+export function splitScore(results) {
+  const groupOf = (r) => (String(r.scenario_id ?? "").startsWith("X-") ? "novas" : "fixas");
+  const out = {};
+  for (const name of ["fixas", "novas"]) {
+    const rows = results.filter((r) => groupOf(r) === name && r.verdict !== "INFRA");
+    const cases = {};
+    for (const r of rows) (cases[`${r.persona_id}|${r.scenario_id}|${r.style}`] ??= []).push(isPass(r.verdict));
+    const list = Object.values(cases);
+    const repeated = list.filter((a) => a.length > 1);
+    out[name] = {
+      rows: rows.length,
+      ok: rows.filter((r) => isPass(r.verdict)).length,
+      ok_rate: rows.length ? rows.filter((r) => isPass(r.verdict)).length / rows.length : null,
+      questions: list.length,
+      all_reps_ok: repeated.length ? repeated.filter((a) => a.every(Boolean)).length : null,
+      pass_all_rate: repeated.length ? repeated.filter((a) => a.every(Boolean)).length / repeated.length : null,
+    };
+  }
+  return out;
+}

@@ -91,6 +91,13 @@ export function buildWeeklyReport({ summary, results = [], previous = null, capp
   } else {
     lines.push("", `${plural(wrong, "resposta errada", "respostas erradas")} de ${total} (${pct(rate)}% certas).`);
   }
+  // Nota separada (split_score.v1): o que já foi corrigido x perguntas novas. A distância entre as duas mostra se as
+  // correções valem para a regra ou só para a frase que falhou.
+  const split = summary?.split;
+  if (split?.fixas?.rows && split?.novas?.rows) {
+    const part = (g, label) => `${label} ${pct(g.ok_rate)}%${g.pass_all_rate != null ? ` (${pct(g.pass_all_rate)}% certas em todas as repetições)` : ""}`;
+    lines.push(`${part(split.fixas, "Perguntas já conhecidas:")}; ${part(split.novas, "perguntas novas:")}.`);
+  }
   if (summary?.contaminated === "deploy_during_run") {
     lines.push("", "Atenção: houve publicação de código durante a rodada. O resultado mistura versões e não vale como medida.");
   }

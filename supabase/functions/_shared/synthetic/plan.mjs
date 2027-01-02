@@ -211,26 +211,39 @@ export function regressionWatch(recent = [], ids = [], { watchDays = 0, maxWatch
  * Sorteio por cobertura: em vez de sortear `sample` conversas soltas entre ~4 mil combinações (e deixar assuntos inteiros
  * sem teste na semana), passa por TODOS os cenários antes de repetir um. A ordem dos cenários segue `priority`; para cada
  * cenário, a combinação de perfil e jeito de escrever é sorteada com a semente (muda a cada rodada).
+ *
+ * Repetições (`reps` > 1 no plano): a mesma pergunta (cenário × perfil × jeito de escrever) roda junta todas as vezes, e
+ * `sample` conta PERGUNTAS, não conversas. Com IA, a mesma pergunta pode dar respostas diferentes; só conta como certa a
+ * pergunta que acerta em todas as repetições (pass^k). Antes as repetições se espalhavam por cenários diferentes e
+ * nenhuma pergunta era repetida de fato.
  */
 export function coveragePlan(plan, { sample, seed, priority = [] } = {}) {
   const rnd = seededRandom(seed ?? 1);
   const shuffle = (arr) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const by = new Map();
-  for (const d of plan) (by.get(d.scenario_id) ?? by.set(d.scenario_id, []).get(d.scenario_id)).push(d);
-  for (const [id, list] of by) by.set(id, shuffle(list));
-  const ranked = priority.filter((id) => by.has(id));
-  const order = [...ranked, ...shuffle([...by.keys()].filter((id) => !ranked.includes(id)))];
+  for (const d of plan) {
+    const cases = by.get(d.scenario_id) ?? by.set(d.scenario_id, new Map()).get(d.scenario_id);
+    const key = `${d.persona_id}|${d.style}`;
+    (cases.get(key) ?? cases.set(key, []).get(key)).push(d);
+  }
+  const lists = new Map();
+  for (const [id, cases] of by) lists.set(id, shuffle([...cases.values()].map((reps) => [...reps].sort((a, b) => (a.rep ?? 1) - (b.rep ?? 1)))));
+  const ranked = priority.filter((id) => lists.has(id));
+  const order = [...ranked, ...shuffle([...lists.keys()].filter((id) => !ranked.includes(id)))];
   const n = Number(sample);
-  const limit = Number.isFinite(n) && n > 0 ? n : plan.length;
+  const totalCases = [...lists.values()].reduce((a, l) => a + l.length, 0);
+  const limit = Number.isFinite(n) && n > 0 ? n : totalCases;
   const out = [];
-  for (let pass = 0; out.length < limit; pass++) {
+  let cases = 0;
+  for (let pass = 0; cases < limit; pass++) {
     let added = 0;
     for (const id of order) {
-      const item = by.get(id)[pass];
-      if (!item) continue;
-      out.push(item);
+      const reps = lists.get(id)[pass];
+      if (!reps) continue;
+      out.push(...reps);
+      cases++;
       added++;
-      if (out.length >= limit) break;
+      if (cases >= limit) break;
     }
     if (!added) break;
   }

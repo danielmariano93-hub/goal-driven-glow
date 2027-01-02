@@ -5,7 +5,7 @@
 import { buildPlan, coveragePlan, coveragePriority, executeConversation, interleave, refDate, regressionWatch, samplePlan } from "./plan.mjs";
 import { buildFailureReport, buildWeeklyReport, shouldSendReport, toolCoverageGaps } from "./report.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
-import { consistency, summarizeRun } from "./score.mjs";
+import { consistency, splitScore, summarizeRun } from "./score.mjs";
 import { createGovernor } from "./governor.mjs";
 import { contextFor } from "./plan.mjs";
 import { buildHypothesisPrompt, hypothesisId, hypothesisScenario, newFailures, nextHypothesisState, parseHypotheses, validateHypothesis } from "./hypotheses.mjs";
@@ -293,6 +293,8 @@ export async function runJobTick(sb: any, deps: WorkerDeps, opts: { budgetMs?: n
       }
       const summary: any = summarizeRun(all);
       summary.consistency = consistency(all);
+      // Nota separada: perguntas já conhecidas x perguntas novas (X-), cada uma com o acerto em todas as repetições.
+      summary.split = splitScore(all);
       summary.tokens = tokens;
       if (capped) { summary.capped = true; summary.planned = plan.length; }
       summary.git_sha = cursor.git_sha ?? null;
