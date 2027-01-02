@@ -150,6 +150,40 @@ function ownedGoalReference(turn: CanonicalConversationTurnContract): GroundedTu
   };
 }
 
+// "volta ao que eu perguntei antes", "a pergunta anterior", "aquilo que perguntei": aponta para uma PERGUNTA, não para
+// um item de resultado guardado.
+const PREVIOUS_QUESTION_RX = /\b(?:pergunt\w*|pedi|falei)\b.*\b(?:antes|anterior|primeiro)\b|\b(?:pergunta|consulta)\s+anterior\b/;
+
+/**
+ * "Volta ao que eu perguntei antes": o intérprete já refez a pergunta anterior por inteiro (métrica, categoria,
+ * período no próprio pedido) e ainda marcou "o que eu perguntei antes" como referência genérica. Essa referência
+ * não aponta para um item guardado, então a checagem perguntava "a que você está se referindo?" (rodada de
+ * 31/12/2026). Leitura com a pergunta já refeita segue sem a referência.
+ */
+// "me dá esse número", "repete esse valor": aponta para o NÚMERO da resposta anterior, que o intérprete já refez
+// como a mesma consulta.
+const PREVIOUS_NUMBER_RX = /\b(?:ess[ea]|est[ea]|aquel[ea]|o|a)\s+(?:numero|valor|total|resultado|quantia)\b/;
+
+function restatedPreviousQuestion(turn: CanonicalConversationTurnContract): GroundedTurn | null {
+  if (turn.mode !== "read" || turn.reference?.target !== "generic") return null;
+  const queries = turn.financial_read?.queries ?? [];
+  if (!queries.length) return null;
+  const expression = plain(turn.reference.expression);
+  const question = PREVIOUS_QUESTION_RX.test(expression);
+  // "Esse número" só dispensa a referência quando a consulta refeita não depende de recorte herdado (sem filtros
+  // nem quebra): é a mesma conta, e não há item guardado a amarrar (rodada de 02/01/2026, "me dá esse número
+  // rapidinho" pedia esclarecimento logo depois do "quanto ainda consigo gastar").
+  const number = !question && PREVIOUS_NUMBER_RX.test(expression)
+    && queries.every((q) => !(q.filters ?? []).length && !(q.group_by ?? []).length);
+  if (!question && !number) return null;
+  return {
+    turn: { ...turn, reference: null, resolution: { ...turn.resolution, reference: "not_applicable" } },
+    reference: { status: "resolved", reference_id: null, target: "generic", entity_labels: [], reason: "previous_question_restated" },
+    ok: true,
+    clarification: null,
+  };
+}
+
 export function groundTurnContract(
   turn: CanonicalConversationTurnContract,
   memory: ConversationMemory | null,
@@ -183,6 +217,8 @@ export function groundTurnContract(
     if (named) return named;
     const owned = ownedGoalReference(turn);
     if (owned) return owned;
+    const restated = restatedPreviousQuestion(turn);
+    if (restated) return restated;
     return {
       turn,
       reference: grounded,
