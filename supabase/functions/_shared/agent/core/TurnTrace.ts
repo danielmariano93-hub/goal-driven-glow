@@ -96,7 +96,10 @@ export type TurnTraceNote =
   | "goal_meta_read"
   | "no_contract"
   | "provider_recovery"
-  | "interpreter_retry";
+  | "interpreter_retry"
+  // nino_requested_period_gate.v1: período pedido que nenhuma chamada leu (sombra = só registra; block = recusou).
+  | "period_gate_shadow"
+  | "period_gate_block";
 
 export type TurnTraceState = {
   requested: ContractLike | null;

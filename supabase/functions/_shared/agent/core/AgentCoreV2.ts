@@ -85,6 +85,7 @@ import {
 import { buildFinancialReadContract } from "./FinancialReadContract.ts";
 import { compileFinancialReadFromTurn } from "./TurnContractFinancialAdapter.ts";
 import { verifyFinancialFulfillment } from "./ContractFulfillmentGate.ts";
+import { verifyRequestedPeriodsExecuted } from "./RequestedPeriodGate.ts";
 import { resolveGroundedComparisonFollowup } from "./GroundedComparisonFollowup.ts";
 import { goalNextStepContract, structuredContinuationContract } from "./StructuredContinuation.ts";
 import { activeGoalFromTurn } from "./GoalReference.ts";
@@ -1874,7 +1875,7 @@ async function executeContract(
   const appliedReferenceScope = (semantic.turn?.toolCalls ?? [])
     .map((call: any) => executedReferenceScope(call?.result))
     .find((scope: any) => !!scope) ?? null;
-  const fulfillment = financialReadContract
+  const baseFulfillment = financialReadContract
     ? verifyFinancialFulfillment({
       contract: financialReadContract,
       requested_text: input.text,
@@ -1889,6 +1890,23 @@ async function executeContract(
       applied_reference_scope: appliedReferenceScope,
     })
     : null;
+  // `nino_requested_period_gate.v1` (etapa 2 do plano de arquitetura): período pedido que nenhuma chamada leu (ex.:
+  // "fechei dezembro" respondido com o saldo de hoje) não passa em silêncio. Em sombra só vai para o rastreio do turno;
+  // com a chave `period_fulfillment_gate_v1` ligada para a pessoa, vira falha honesta em vez de número de outro período.
+  const periodViolations = financialReadContract
+    ? verifyRequestedPeriodsExecuted({
+      contract: financialReadContract,
+      tool_calls: (semantic.turn?.toolCalls ?? []).map((call: any) => ({ tool_name: String(call.tool_name ?? ""), args: call.args, result: call.result, ok: call.ok === true })),
+      today: new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }),
+    })
+    : [];
+  const periodGateOn = periodViolations.length
+    ? await isEnabled("period_fulfillment_gate_v1", ctx.input.user_id).catch(() => false)
+    : false;
+  if (periodViolations.length) TURN_TRACES.get(ctx.input)?.notes.push(periodGateOn ? "period_gate_block" : "period_gate_shadow");
+  const fulfillment = baseFulfillment && periodGateOn && periodViolations.length
+    ? { ...baseFulfillment, ok: false, violations: [...baseFulfillment.violations, ...periodViolations] }
+    : baseFulfillment;
 
   let reply = semantic.turn?.reply
     ?? semantic.canonical_fallback?.honest_reply
