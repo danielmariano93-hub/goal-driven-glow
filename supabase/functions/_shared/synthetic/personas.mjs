@@ -114,7 +114,9 @@ export function buildEarlySalary(s, ref) {
     const due = creditOn(m.getUTCFullYear(), m.getUTCMonth(), day);
     if (due <= today) txs.push({ date: due, type: "income", amount: s.amount, category: "Salário", description: "Salário", account: "Conta corrente", status: "confirmed" });
   }
-  const paid = addDaysIso(today, -3);
+  // Cai 3 dias antes de hoje, mas nunca no mês anterior (nos dias 1–3 do mês cai no dia 1 ou hoje), para que o
+  // salário antecipado seja sempre renda do mês corrente e as perguntas A01/A02 valham em qualquer dia.
+  const paid = addDaysIso(today, -Math.min(3, Number(today.slice(8, 10)) - 1));
   txs.push({ date: paid, type: "income", amount: s.amount, category: "Salário", description: "TED Salário EMPRESA SA", account: "Conta corrente", status: "confirmed", movement_kind: "external_transfer_in" });
   return { txs, income_settings: { approximate_monthly_income: s.amount, income_frequency: "mensal", income_day: day }, paid };
 }
