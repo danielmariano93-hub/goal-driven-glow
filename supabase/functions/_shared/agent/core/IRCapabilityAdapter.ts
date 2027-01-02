@@ -78,6 +78,18 @@ function mapQuery(q: FinancialQuery, ir: FinancialQueryIR): Mapping | null {
     const merchant = filter(q, "merchant");
     const monthlyCategory = filter(q, "category");
 
+    // "Meu salário já caiu?", "quanto recebi de salário este mês?": entradas de UMA categoria de renda saem
+    // uma a uma, com data e valor (a mais recente primeiro), além do total. Antes o total do mês juntava o
+    // salário do mês e o seguinte pago adiantado, e a resposta dizia que o salário "chegou em duas parcelas"
+    // (rodadas de 28 a 31/12/2026, A02).
+    if (metric === "income" && !q.group_by.length && ["value", "sum"].includes(q.operation)
+      && q.filters.length === 1 && monthlyCategory) {
+      return {
+        tool: "list_period_transactions", capability: "financial_analysis", execution: "deterministic",
+        args: { from: period.from, to: period.to, category: monthlyCategory, kind: "income" },
+      };
+    }
+
     // "mês a mês" é semanticamente uma série factual, independentemente de o
     // compilador representá-la como trend ou como sum agrupado por month. As
     // duas formas significam o mesmo cálculo executável; rejeitar sum+month

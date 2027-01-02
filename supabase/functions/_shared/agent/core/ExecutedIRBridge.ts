@@ -300,6 +300,33 @@ function fromStateEngine(requested: FinancialQueryV3, result: unknown): Executed
   };
 }
 
+/**
+ * Lista de lançamentos usada para uma leitura de FLUXO ("meu salário já caiu?" = entradas de Salário, uma a uma).
+ * A lista diz o que rodou: o tipo (entrada/gasto), o período e a categoria aplicada (`category_filter.applied`).
+ * Categoria pedida e não encontrada não é declarada, e o gate continua falhando fechado (`filter_lost`).
+ */
+function fromPeriodTransactionsAsFlow(requested: FinancialQueryV3, result: unknown): ExecutedIR | null {
+  const r = (result ?? {}) as Record<string, unknown>;
+  if (r.engine !== "list_period_transactions") return null;
+  if (requested.metric !== "income_amount" && requested.metric !== "expense_amount") return null;
+  const cat = r.category_filter as Record<string, unknown> | undefined;
+  return {
+    metric: r.kind === "income" ? "income_amount" : "expense_amount",
+    filters: cat && cat.applied === true && cat.requested ? [{ field: "category", op: "eq", value: String(cat.requested) }] : [],
+    time: {
+      aspect: requested.time.aspect,
+      from: r.from ? String(r.from) : null,
+      to: r.to ? String(r.to) : null,
+      n: requested.time.n,
+      exclude_partial: requested.time.exclude_partial,
+    },
+    grain: requested.grain,
+    reduce: requested.reduce,
+    group_by: [],
+    partial: false,
+  };
+}
+
 export function executedIRFrom(
   requested: FinancialQueryV3,
   result: unknown,
@@ -311,5 +338,6 @@ export function executedIRFrom(
     ?? fromMerchantDistribution(requested, result)
     ?? fromMerchantProfile(requested, result)
     ?? fromSpendingReport(requested, result)
+    ?? fromPeriodTransactionsAsFlow(requested, result)
     ?? fromStateEngine(requested, result);
 }
