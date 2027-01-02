@@ -160,10 +160,22 @@ const PREVIOUS_QUESTION_RX = /\b(?:pergunt\w*|pedi|falei)\b.*\b(?:antes|anterior
  * não aponta para um item guardado, então a checagem perguntava "a que você está se referindo?" (rodada de
  * 31/12/2026). Leitura com a pergunta já refeita segue sem a referência.
  */
+// "me dá esse número", "repete esse valor": aponta para o NÚMERO da resposta anterior, que o intérprete já refez
+// como a mesma consulta.
+const PREVIOUS_NUMBER_RX = /\b(?:ess[ea]|est[ea]|aquel[ea]|o|a)\s+(?:numero|valor|total|resultado|quantia)\b/;
+
 function restatedPreviousQuestion(turn: CanonicalConversationTurnContract): GroundedTurn | null {
   if (turn.mode !== "read" || turn.reference?.target !== "generic") return null;
-  if (!PREVIOUS_QUESTION_RX.test(plain(turn.reference.expression))) return null;
-  if (!(turn.financial_read?.queries ?? []).length) return null;
+  const queries = turn.financial_read?.queries ?? [];
+  if (!queries.length) return null;
+  const expression = plain(turn.reference.expression);
+  const question = PREVIOUS_QUESTION_RX.test(expression);
+  // "Esse número" só dispensa a referência quando a consulta refeita não depende de recorte herdado (sem filtros
+  // nem quebra): é a mesma conta, e não há item guardado a amarrar (rodada de 02/01/2026, "me dá esse número
+  // rapidinho" pedia esclarecimento logo depois do "quanto ainda consigo gastar").
+  const number = !question && PREVIOUS_NUMBER_RX.test(expression)
+    && queries.every((q) => !(q.filters ?? []).length && !(q.group_by ?? []).length);
+  if (!question && !number) return null;
   return {
     turn: { ...turn, reference: null, resolution: { ...turn.resolution, reference: "not_applicable" } },
     reference: { status: "resolved", reference_id: null, target: "generic", entity_labels: [], reason: "previous_question_restated" },

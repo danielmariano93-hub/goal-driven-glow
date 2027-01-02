@@ -39,4 +39,19 @@ describe("\"volta ao que eu perguntei antes\"", () => {
     const g = groundTurnContract(read("o que eu perguntei antes", "debt"), empty);
     expect(g.reference.reason).not.toBe("previous_question_restated");
   });
+
+  // Rodada de 02/01/2027 (X-dab35042): "me dá esse número rapidinho" logo depois do "quanto ainda consigo gastar".
+  const spendable = [{ metric: "spendable_amount", operation: "value", group_by: [], filters: [], limit: null }];
+  for (const e of ["esse número", "esse valor", "o total"]) {
+    it(`"${e}" com a mesma conta refeita e sem recorte segue sem perguntar`, () => {
+      const g = groundTurnContract(read(e, "generic", spendable as never), empty);
+      expect(g.ok).toBe(true);
+      expect(g.turn.reference).toBeNull();
+    });
+  }
+
+  it("\"esse número\" com recorte herdado (categoria) continua pedindo a referência", () => {
+    const g = groundTurnContract(read("esse número"), empty);
+    expect(g.ok).toBe(false);
+  });
 });
