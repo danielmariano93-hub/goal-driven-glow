@@ -63,6 +63,8 @@ export interface WealthOpportunityFacts {
   opportunity_gap: number;
   /** Quanto o usuário consegue guardar por mês de forma sustentável. */
   sustainable_monthly_saving: number;
+  /** Sobra média real por mês fechado (receitas − gastos) menos compromissos fixos conhecidos. */
+  monthly_headroom: number;
   assumptions: string[];
 }
 
@@ -192,6 +194,7 @@ export function computeWealthOpportunity(
     scenarios,
     opportunity_gap: round2(realistic.potential_net_worth - input.actualNetWorth),
     sustainable_monthly_saving: sustainable,
+    monthly_headroom: headroom,
     assumptions,
   };
 

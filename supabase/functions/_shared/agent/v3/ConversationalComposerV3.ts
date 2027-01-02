@@ -359,6 +359,20 @@ function benefitFundedIn(evidence: unknown[]): { amount: number } | null {
 }
 
 /** Meta de guardar única que a execução respondeu (um só plano). */
+const MONTHLY_WORDS = /\b(?:por mes|ao mes|todo mes|todos os meses|mensal|mensais|mensalmente|cada mes)\b|\/mes\b/;
+
+/** Valores que a evidência marca como mensais (capacidade de aporte por mês do próximo passo). */
+function monthlyAmountsIn(evidence: unknown[]): number[] {
+  const out: number[] = [];
+  for (const item of evidence ?? []) {
+    const action = (item as any)?.action;
+    if (action && action.amount_role === "monthly_capacity" && Number.isFinite(Number(action.amount)) && Number(action.amount) > 0) {
+      out.push(Math.abs(Number(action.amount)));
+    }
+  }
+  return out;
+}
+
 function singlePlanGoalName(evidence: unknown[]): string | null {
   for (const item of evidence ?? []) {
     const plans = (item as any)?.plans;
@@ -450,6 +464,14 @@ export function guardComposedReply(args: {
   if (goalName && input.kind !== "conversation" && input.kind !== "recovery"
     && foldText(input.deterministic_body).includes(foldText(goalName)) && !foldText(text).includes(foldText(goalName))) {
     push("goal_name_missing");
+  }
+  // Valor mensal (aporte que cabe "por mês") dito sem o "por mês" vira outra promessa: a rodada de 01/01 mostrou
+  // "transferindo R$ 195,76 hoje". Quando a resposta cita o valor mensal, a mesma frase tem de dizer que é por mês.
+  for (const monthly of monthlyAmountsIn(input.evidence ?? [])) {
+    for (const sentence of text.split(/(?<=[.!?])\s+|\n+/)) {
+      const cites = citedNumbers(sentence).some((n) => n.kind === "money" && matchesEvidence(n.value, [monthly]));
+      if (cites && !MONTHLY_WORDS.test(foldText(sentence))) push("monthly_amount_without_period");
+    }
   }
   // Ticket com a recarga do próximo ciclo já recebida: a resposta precisa dizer que ela entrou e está guardada; sem
   // isso, o saldo do ciclo parece ser tudo o que existe (rodada de 21/12: "a recarga do ticket do mês que vem já caiu?"
