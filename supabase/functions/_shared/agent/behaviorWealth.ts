@@ -19,6 +19,19 @@ import { computeGoalStrategy } from "./goalStrategyTool.ts";
 import { analyze_wealth_opportunity } from "./engineTools.ts";
 import { today } from "../finance-core/ninoClock.ts";
 
+/** Parte da sobra mensal real que o próximo passo sugere levar para a meta; o resto fica de folga. */
+export const GOAL_SHARE_OF_SURPLUS = 0.5;
+
+/**
+ * Quanto sugerir por mês para a meta: metade da sobra mensal real (o resto fica de folga), nunca menos que o corte
+ * possível no próprio consumo, e nunca mais que o que a meta pede no prazo. `null` quando não sobra nada.
+ */
+export function goalMonthlyAmount(args: { sustainable: number; headroom: number; required: number }): number | null {
+  const capacity = Math.round(Math.max(args.sustainable, args.headroom * GOAL_SHARE_OF_SURPLUS) * 100) / 100;
+  if (!(capacity > 0)) return null;
+  return args.required > 0 ? Math.round(Math.min(capacity, args.required) * 100) / 100 : capacity;
+}
+
 export const NINO_BEHAVIOR_WEALTH_VERSION = "nino_behavior_wealth.v1";
 
 export type BehaviorWealthStage =
@@ -238,6 +251,8 @@ export async function computeNextBestAction(
   const wealth: any = wealthResp.ok ? wealthResp.result : null;
   const wealthFacts = wealth?.facts ?? {};
   const sustainable = round2(num(wealthFacts.sustainable_monthly_saving));
+  // Sobra que já existe: média real dos meses fechados menos compromissos.
+  const headroom = round2(num(wealthFacts.monthly_headroom));
   const monthlyIncome = round2(Math.max(
     num((snapshot as any)?.current_month_income),
     num((snapshot as any)?.estimated_fixed_income) + num((snapshot as any)?.confirmed_future_income),
@@ -327,18 +342,15 @@ export async function computeNextBestAction(
 
     case "fund_goal": {
       const required = num((goalPlan as any)?.requiredMonthly);
-      const safeAmount = sustainable > 0 && required > 0
-        ? Math.min(sustainable, required)
-        : sustainable > 0
-          ? sustainable
-          : null;
+      // Casal que sobra ~R$ 3 mil por mês recebia "R$ 195,76": só o corte possível no consumo, não a sobra real.
+      const safeAmount = goalMonthlyAmount({ sustainable, headroom, required });
       action = {
         title: `Transformar folga em avanço da meta${goalPlan?.goalName ? ` "${goalPlan.goalName}"` : ""}`,
         detail:
           safeAmount && safeAmount > 0
             ? (required > 0 && required > safeAmount
-              ? `Para chegar no prazo seriam ${brl(required)} por mês, e o que caberia hoje sem aperto é ${brl(safeAmount)}. Começar por ${brl(safeAmount)} já faz a meta andar.`
-              : `Pelo seu histórico, ${brl(safeAmount)} por mês cabe no seu mês sem aperto.`)
+              ? `Para chegar no prazo seriam ${brl(required)} por mês, e o que cabe no seu mês sem aperto é ${brl(safeAmount)} por mês. Começar com ${brl(safeAmount)} por mês já faz a meta andar.`
+              : `Pelo seu histórico, ${brl(safeAmount)} por mês cabe no seu mês sem aperto${required > 0 ? " e já cobre o que a meta pede no prazo" : ""}.`)
             : String(goalPlan?.nextAction ?? "Revise o plano da meta e o prazo antes de aumentar o aporte."),
         route: "/app/metas",
         amount: safeAmount && safeAmount > 0 ? round2(safeAmount) : null,
