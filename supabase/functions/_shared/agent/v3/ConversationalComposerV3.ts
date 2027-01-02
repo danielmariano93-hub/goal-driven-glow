@@ -395,6 +395,14 @@ function claimsOnTrack(text: string): boolean {
   return false;
 }
 
+/**
+ * O modelo às vezes devolve a quebra de linha escapada duas vezes: a pessoa via "\\n\\n" no WhatsApp (rodada de
+ * 02/01/2027, próximo passo da meta). Numa resposta do Nino uma barra seguida de "n" nunca é texto de verdade.
+ */
+export function unescapeLiteralBreaks(text: string): string {
+  return String(text ?? "").replace(/\\r\\n|\\n/g, "\n").replace(/\\t/g, " ");
+}
+
 export function guardComposedReply(args: {
   text: string;
   input: ComposeInput;
@@ -605,7 +613,7 @@ export async function composeConversationalReply(input: ComposeInput): Promise<C
 
   let parsed: any = null;
   try { parsed = JSON.parse(result.arguments); } catch { /* handled below */ }
-  const raw = humanizeStatusCodes(String(parsed?.reply ?? "").trim().replace(/^["“]|["”]$/g, ""));
+  const raw = humanizeStatusCodes(unescapeLiteralBreaks(String(parsed?.reply ?? "")).trim().replace(/^["“]|["”]$/g, ""));
   const offerCheck = dropUnsupportedOffer(raw);
   const text = offerCheck.text;
   const notes = input.capture_memory ? sanitizeRelationshipNotes(parsed?.remember) : [];
