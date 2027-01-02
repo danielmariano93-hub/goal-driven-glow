@@ -67,7 +67,7 @@ describe("Pix/TED com categoria de renda conta como renda", () => {
 
 describe("bateria sintética: persona com salário antecipado", async () => {
   const { contextFor, refDate } = await import("../../supabase/functions/_shared/synthetic/plan.mjs");
-  for (const day of ["2026-12-21", "2026-12-01", "2026-11-30", "2027-01-24", "2027-02-26", "2026-12-04"]) {
+  for (const day of ["2026-12-21", "2026-12-01", "2026-11-30", "2027-01-24", "2027-02-26", "2026-12-04", "2027-01-02", "2027-03-03"]) {
     it(`a previsão não espera o salário que já caiu (hoje ${day})`, () => {
       const c = contextFor("salario_antecipado", refDate(day))!;
       const spec = c.spec as any;
@@ -78,7 +78,10 @@ describe("bateria sintética: persona com salário antecipado", async () => {
       expect(r.events).toEqual([]);
       const early = spec.transactions.find((t: any) => t.movement_kind === "external_transfer_in");
       expect(early.category).toBe("Salário");
-      expect(c.truth["sal:early"] ?? null).toBe(early.date.slice(0, 7) === day.slice(0, 7) ? 6200 : null);
+      // O salário antecipado cai sempre no mês corrente, então as perguntas do salário valem em qualquer dia.
+      expect(early.date.slice(0, 7)).toBe(day.slice(0, 7));
+      expect(early.date <= day).toBe(true);
+      expect(c.truth["sal:early"]).toBe(6200);
     });
   }
 });
